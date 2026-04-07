@@ -20,11 +20,11 @@
 
 ## TUI
 
-- [ ] Add a documented ratatui application shell
-- [ ] Add collection browsing and detail rendering
-- [ ] Add drill-in navigation for related objects
-- [ ] Add filter/search and refresh controls
-- [ ] Add UI state tests
+- [x] Add a documented ratatui application shell
+- [x] Add collection browsing and detail rendering
+- [x] Add drill-in navigation for related objects
+- [x] Add filter/search and refresh controls
+- [x] Add UI state tests
 
 ## Documentation
 

@@ -1,0 +1,761 @@
+#![allow(clippy::struct_field_names)]
+
+//! Application state and rendering for the `bpfui` terminal UI.
+
+use std::collections::BTreeMap;
+
+use bpfui_core::{Attachment, Btf, Collection, EntityId, Link, Map, Program, Snapshot};
+use ratatui::{
+    layout::{Constraint, Direction, Layout, Rect},
+    style::{Modifier, Style},
+    text::{Line, Text},
+    widgets::{Block, Borders, List, ListItem, ListState, Paragraph, Wrap},
+    Frame,
+};
+
+/// Interactive focus areas in the terminal UI.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Focus {
+    /// Top-level collection chooser.
+    Collections,
+    /// Entity list for the active collection.
+    Items,
+    /// Related entities for the selected item.
+    Related,
+    /// Inline filter editor.
+    Filter,
+}
+
+/// Application state for the ratatui explorer.
+#[derive(Clone, Debug)]
+pub struct App {
+    snapshot: Snapshot,
+    current_collection: Collection,
+    current_focus: Focus,
+    filter: String,
+    collection_index: usize,
+    item_indices: BTreeMap<Collection, usize>,
+    related_index: usize,
+    history: Vec<EntityId>,
+    error_message: Option<String>,
+}
+
+impl App {
+    /// Creates a new application state from a snapshot and initial view options.
+    pub fn new(
+        snapshot: Snapshot,
+        current_collection: Collection,
+        filter: String,
+        error_message: Option<String>,
+    ) -> Self {
+        let mut app = Self {
+            snapshot,
+            current_collection,
+            current_focus: Focus::Items,
+            filter,
+            collection_index: collection_to_index(current_collection),
+            item_indices: collection_order()
+                .into_iter()
+                .map(|item| (item, 0))
+                .collect(),
+            related_index: 0,
+            history: Vec::new(),
+            error_message,
+        };
+        app.ensure_valid_selection();
+        app
+    }
+
+    /// Returns the current focus area.
+    pub fn focus(&self) -> Focus {
+        self.current_focus
+    }
+
+    /// Returns the selected entity in the current collection.
+    pub fn selected_entity(&self) -> Option<EntityId> {
+        let items = self.filtered_items();
+        let index = self.selected_item_index();
+        items.get(index).copied()
+    }
+
+    /// Returns related entities for the currently selected entity.
+    pub fn related_entities(&self) -> Vec<EntityId> {
+        self.selected_entity()
+            .map(|id| self.snapshot.related_entities(id))
+            .unwrap_or_default()
+    }
+
+    /// Returns the selected related entity.
+    pub fn selected_related_entity(&self) -> Option<EntityId> {
+        self.related_entities().get(self.related_index).copied()
+    }
+
+    /// Cycles focus forward through the main panes.
+    pub fn cycle_focus(&mut self) {
+        self.current_focus = match self.current_focus {
+            Focus::Collections => Focus::Items,
+            Focus::Items => Focus::Related,
+            Focus::Related => Focus::Collections,
+            Focus::Filter => Focus::Items,
+        };
+        self.ensure_valid_selection();
+    }
+
+    /// Starts editing the filter prompt.
+    pub fn focus_filter(&mut self) {
+        self.current_focus = Focus::Filter;
+    }
+
+    /// Leaves filter editing and returns to item navigation.
+    pub fn leave_filter(&mut self) {
+        self.current_focus = Focus::Items;
+        self.ensure_valid_selection();
+    }
+
+    /// Appends a character to the active filter.
+    pub fn push_filter_char(&mut self, ch: char) {
+        self.filter.push(ch);
+        self.ensure_valid_selection();
+    }
+
+    /// Deletes the last character from the active filter.
+    pub fn pop_filter_char(&mut self) {
+        self.filter.pop();
+        self.ensure_valid_selection();
+    }
+
+    /// Moves the current selection down in the focused pane.
+    pub fn next(&mut self) {
+        match self.current_focus {
+            Focus::Collections => {
+                self.collection_index = wrap_next(self.collection_index, collection_order().len());
+                self.current_collection = collection_order()[self.collection_index];
+                self.ensure_valid_selection();
+            }
+            Focus::Items => {
+                let len = self.filtered_items().len();
+                if len > 0 {
+                    let next = wrap_next(self.selected_item_index(), len);
+                    self.item_indices.insert(self.current_collection, next);
+                }
+            }
+            Focus::Related => {
+                let len = self.related_entities().len();
+                if len > 0 {
+                    self.related_index = wrap_next(self.related_index, len);
+                }
+            }
+            Focus::Filter => {}
+        }
+    }
+
+    /// Moves the current selection up in the focused pane.
+    pub fn previous(&mut self) {
+        match self.current_focus {
+            Focus::Collections => {
+                let len = collection_order().len();
+                self.collection_index = wrap_previous(self.collection_index, len);
+                self.current_collection = collection_order()[self.collection_index];
+                self.ensure_valid_selection();
+            }
+            Focus::Items => {
+                let len = self.filtered_items().len();
+                if len > 0 {
+                    let next = wrap_previous(self.selected_item_index(), len);
+                    self.item_indices.insert(self.current_collection, next);
+                }
+            }
+            Focus::Related => {
+                let len = self.related_entities().len();
+                if len > 0 {
+                    self.related_index = wrap_previous(self.related_index, len);
+                }
+            }
+            Focus::Filter => {}
+        }
+    }
+
+    /// Activates the focused item.
+    pub fn activate(&mut self) {
+        match self.current_focus {
+            Focus::Collections => {
+                self.current_focus = Focus::Items;
+            }
+            Focus::Items => {
+                if !self.related_entities().is_empty() {
+                    self.current_focus = Focus::Related;
+                    self.related_index = 0;
+                }
+            }
+            Focus::Related => {
+                if let Some(next) = self.selected_related_entity() {
+                    if let Some(current) = self.selected_entity() {
+                        self.history.push(current);
+                    }
+                    self.select_entity(next);
+                    self.current_focus = Focus::Items;
+                }
+            }
+            Focus::Filter => self.leave_filter(),
+        }
+    }
+
+    /// Navigates back to the prior entity if one exists.
+    pub fn back(&mut self) {
+        if let Some(previous) = self.history.pop() {
+            self.select_entity(previous);
+            self.current_focus = Focus::Items;
+        }
+    }
+
+    /// Replaces the current snapshot while attempting to preserve selection.
+    pub fn refresh(&mut self, snapshot: Snapshot, error_message: Option<String>) {
+        let selected = self.selected_entity();
+        self.snapshot = snapshot;
+        self.error_message = error_message;
+        self.ensure_valid_selection();
+        if let Some(selected) = selected {
+            if self.entity_exists(selected) {
+                self.select_entity(selected);
+            }
+        }
+    }
+
+    /// Renders the full terminal UI for the current frame.
+    pub fn render(&self, frame: &mut Frame<'_>) {
+        let chunks = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([
+                Constraint::Length(3),
+                Constraint::Min(10),
+                Constraint::Length(3),
+            ])
+            .split(frame.area());
+
+        self.render_header(frame, chunks[0]);
+        self.render_body(frame, chunks[1]);
+        self.render_footer(frame, chunks[2]);
+    }
+
+    fn render_header(&self, frame: &mut Frame<'_>, area: Rect) {
+        let title = if let Some(selected) = self.selected_entity() {
+            format!(
+                "bpfui | {} | {}",
+                collection_title(self.current_collection),
+                self.describe_entity(selected)
+            )
+        } else {
+            format!("bpfui | {}", collection_title(self.current_collection))
+        };
+
+        frame.render_widget(
+            Paragraph::new(title).block(Block::default().borders(Borders::ALL).title("Header")),
+            area,
+        );
+    }
+
+    fn render_body(&self, frame: &mut Frame<'_>, area: Rect) {
+        let panes = Layout::default()
+            .direction(Direction::Horizontal)
+            .constraints([Constraint::Percentage(34), Constraint::Percentage(66)])
+            .split(area);
+        let left = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([Constraint::Length(8), Constraint::Min(8)])
+            .split(panes[0]);
+        let right = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([Constraint::Min(8), Constraint::Length(10)])
+            .split(panes[1]);
+
+        self.render_collections(frame, left[0]);
+        self.render_items(frame, left[1]);
+        self.render_detail(frame, right[0]);
+        self.render_related(frame, right[1]);
+    }
+
+    fn render_collections(&self, frame: &mut Frame<'_>, area: Rect) {
+        let items: Vec<_> = collection_order()
+            .into_iter()
+            .map(|collection| ListItem::new(collection_title(collection)))
+            .collect();
+        let mut state = ListState::default().with_selected(Some(self.collection_index));
+        frame.render_stateful_widget(
+            List::new(items)
+                .block(focus_block(
+                    "Collections",
+                    self.current_focus == Focus::Collections,
+                ))
+                .highlight_style(selected_style()),
+            area,
+            &mut state,
+        );
+    }
+
+    fn render_items(&self, frame: &mut Frame<'_>, area: Rect) {
+        let items: Vec<_> = self
+            .filtered_items()
+            .into_iter()
+            .map(|item| ListItem::new(self.describe_entity(item)))
+            .collect();
+        let mut state = ListState::default().with_selected(Some(self.selected_item_index()));
+        frame.render_stateful_widget(
+            List::new(items)
+                .block(focus_block("Items", self.current_focus == Focus::Items))
+                .highlight_style(selected_style()),
+            area,
+            &mut state,
+        );
+    }
+
+    fn render_detail(&self, frame: &mut Frame<'_>, area: Rect) {
+        let text = self
+            .selected_entity()
+            .map(|id| self.entity_detail(id))
+            .unwrap_or_else(|| Text::from("No items match the current filter."));
+        frame.render_widget(
+            Paragraph::new(text)
+                .block(Block::default().borders(Borders::ALL).title("Detail"))
+                .wrap(Wrap { trim: false }),
+            area,
+        );
+    }
+
+    fn render_related(&self, frame: &mut Frame<'_>, area: Rect) {
+        let items: Vec<_> = self
+            .related_entities()
+            .into_iter()
+            .map(|item| ListItem::new(self.describe_entity(item)))
+            .collect();
+        let mut state = ListState::default().with_selected(Some(self.related_index));
+        frame.render_stateful_widget(
+            List::new(items)
+                .block(focus_block("Related", self.current_focus == Focus::Related))
+                .highlight_style(selected_style()),
+            area,
+            &mut state,
+        );
+    }
+
+    fn render_footer(&self, frame: &mut Frame<'_>, area: Rect) {
+        let mut lines = vec![Line::from(format!(
+            "Focus: {:?} | Filter: {}",
+            self.current_focus, self.filter
+        ))];
+        if let Some(message) = &self.error_message {
+            lines.push(Line::from(format!("Status: {message}")));
+        } else {
+            lines.push(Line::from(
+                "Keys: q quit | Tab cycle focus | Enter open | b back | / filter | r refresh",
+            ));
+        }
+        frame.render_widget(
+            Paragraph::new(Text::from(lines))
+                .block(Block::default().borders(Borders::ALL).title("Controls")),
+            area,
+        );
+    }
+
+    fn filtered_items(&self) -> Vec<EntityId> {
+        let items = self.snapshot.collection(self.current_collection);
+        if self.filter.is_empty() {
+            return items;
+        }
+
+        let filter = self.filter.to_ascii_lowercase();
+        items
+            .into_iter()
+            .filter(|item| {
+                self.describe_entity(*item)
+                    .to_ascii_lowercase()
+                    .contains(&filter)
+            })
+            .collect()
+    }
+
+    fn selected_item_index(&self) -> usize {
+        *self
+            .item_indices
+            .get(&self.current_collection)
+            .unwrap_or(&0)
+    }
+
+    fn ensure_valid_selection(&mut self) {
+        let item_len = self.filtered_items().len();
+        let selected = self.selected_item_index();
+        if item_len == 0 {
+            self.item_indices.insert(self.current_collection, 0);
+        } else if selected >= item_len {
+            self.item_indices
+                .insert(self.current_collection, item_len - 1);
+        }
+
+        let related_len = self.related_entities().len();
+        if related_len == 0 {
+            self.related_index = 0;
+        } else if self.related_index >= related_len {
+            self.related_index = related_len - 1;
+        }
+    }
+
+    fn entity_exists(&self, entity: EntityId) -> bool {
+        match entity {
+            EntityId::Program(id) => self.snapshot.program(id).is_some(),
+            EntityId::Map(id) => self.snapshot.map(id).is_some(),
+            EntityId::Link(id) => self.snapshot.link(id).is_some(),
+            EntityId::Btf(id) => self.snapshot.btf_object(id).is_some(),
+            EntityId::Attachment(id) => self.snapshot.attachment(id).is_some(),
+        }
+    }
+
+    fn select_entity(&mut self, entity: EntityId) {
+        self.current_collection = match entity {
+            EntityId::Program(_) => Collection::Programs,
+            EntityId::Map(_) => Collection::Maps,
+            EntityId::Link(_) => Collection::Links,
+            EntityId::Btf(_) => Collection::Btf,
+            EntityId::Attachment(_) => Collection::Attachments,
+        };
+        self.collection_index = collection_to_index(self.current_collection);
+        let items = self.filtered_items();
+        if let Some(index) = items.iter().position(|item| *item == entity) {
+            self.item_indices.insert(self.current_collection, index);
+        }
+        self.related_index = 0;
+        self.ensure_valid_selection();
+    }
+
+    fn describe_entity(&self, entity: EntityId) -> String {
+        match entity {
+            EntityId::Program(id) => self
+                .snapshot
+                .program(id)
+                .map(program_label)
+                .unwrap_or_else(|| format!("Program #{}", id.0)),
+            EntityId::Map(id) => self
+                .snapshot
+                .map(id)
+                .map(map_label)
+                .unwrap_or_else(|| format!("Map #{}", id.0)),
+            EntityId::Link(id) => self
+                .snapshot
+                .link(id)
+                .map(link_label)
+                .unwrap_or_else(|| format!("Link #{}", id.0)),
+            EntityId::Btf(id) => self
+                .snapshot
+                .btf_object(id)
+                .map(btf_label)
+                .unwrap_or_else(|| format!("BTF #{}", id.0)),
+            EntityId::Attachment(id) => self
+                .snapshot
+                .attachment(id)
+                .map(attachment_label)
+                .unwrap_or_else(|| format!("Attachment #{}", id.0)),
+        }
+    }
+
+    fn entity_detail(&self, entity: EntityId) -> Text<'static> {
+        let lines = match entity {
+            EntityId::Program(id) => self
+                .snapshot
+                .program(id)
+                .map(program_detail_lines)
+                .unwrap_or_else(|| vec![Line::from("Program not found")]),
+            EntityId::Map(id) => self
+                .snapshot
+                .map(id)
+                .map(map_detail_lines)
+                .unwrap_or_else(|| vec![Line::from("Map not found")]),
+            EntityId::Link(id) => self
+                .snapshot
+                .link(id)
+                .map(link_detail_lines)
+                .unwrap_or_else(|| vec![Line::from("Link not found")]),
+            EntityId::Btf(id) => self
+                .snapshot
+                .btf_object(id)
+                .map(btf_detail_lines)
+                .unwrap_or_else(|| vec![Line::from("BTF object not found")]),
+            EntityId::Attachment(id) => self
+                .snapshot
+                .attachment(id)
+                .map(attachment_detail_lines)
+                .unwrap_or_else(|| vec![Line::from("Attachment not found")]),
+        };
+        Text::from(lines)
+    }
+}
+
+fn collection_order() -> [Collection; 5] {
+    [
+        Collection::Programs,
+        Collection::Maps,
+        Collection::Links,
+        Collection::Btf,
+        Collection::Attachments,
+    ]
+}
+
+fn collection_to_index(collection: Collection) -> usize {
+    collection_order()
+        .into_iter()
+        .position(|item| item == collection)
+        .unwrap_or(0)
+}
+
+fn collection_title(collection: Collection) -> &'static str {
+    match collection {
+        Collection::Programs => "Programs",
+        Collection::Maps => "Maps",
+        Collection::Links => "Links",
+        Collection::Btf => "BTF",
+        Collection::Attachments => "Attachments",
+    }
+}
+
+fn selected_style() -> Style {
+    Style::default().add_modifier(Modifier::REVERSED | Modifier::BOLD)
+}
+
+fn focus_block(title: &str, focused: bool) -> Block<'static> {
+    let border_style = if focused {
+        Style::default().add_modifier(Modifier::BOLD)
+    } else {
+        Style::default()
+    };
+    Block::default()
+        .borders(Borders::ALL)
+        .title(title.to_string())
+        .border_style(border_style)
+}
+
+fn wrap_next(index: usize, len: usize) -> usize {
+    if len == 0 {
+        0
+    } else {
+        (index + 1) % len
+    }
+}
+
+fn wrap_previous(index: usize, len: usize) -> usize {
+    if len == 0 {
+        0
+    } else if index == 0 {
+        len - 1
+    } else {
+        index - 1
+    }
+}
+
+fn program_label(program: &Program) -> String {
+    format!("{} [{}] #{}", program.name, program.kind, program.id.0)
+}
+
+fn map_label(map: &Map) -> String {
+    format!("{} [{}] #{}", map.name, map.kind, map.id.0)
+}
+
+fn link_label(link: &Link) -> String {
+    format!("link #{} [{}]", link.id.0, link.kind)
+}
+
+fn btf_label(btf: &Btf) -> String {
+    let name = btf.name.as_deref().unwrap_or("unnamed");
+    format!("{name} [btf] #{}", btf.id.0)
+}
+
+fn attachment_label(attachment: &Attachment) -> String {
+    format!(
+        "{} [{}] #{}",
+        attachment.name, attachment.kind, attachment.id.0
+    )
+}
+
+fn program_detail_lines(program: &Program) -> Vec<Line<'static>> {
+    vec![
+        Line::from(format!("Program: {}", program.name)),
+        Line::from(format!("ID: {}", program.id.0)),
+        Line::from(format!("Type: {}", program.kind)),
+        Line::from(format!(
+            "Attach type: {}",
+            program.attach_type.as_deref().unwrap_or("-")
+        )),
+        Line::from(format!(
+            "BTF: {}",
+            program
+                .btf_id
+                .map(|id| id.0.to_string())
+                .unwrap_or_else(|| "-".into())
+        )),
+        Line::from(format!("Maps: {}", program.map_ids.len())),
+        Line::from(format!("Links: {}", program.link_ids.len())),
+        Line::from(format!("Attachments: {}", program.attachment_ids.len())),
+    ]
+}
+
+fn map_detail_lines(map: &Map) -> Vec<Line<'static>> {
+    vec![
+        Line::from(format!("Map: {}", map.name)),
+        Line::from(format!("ID: {}", map.id.0)),
+        Line::from(format!("Type: {}", map.kind)),
+        Line::from(format!("Key size: {}", map.key_size)),
+        Line::from(format!("Value size: {}", map.value_size)),
+        Line::from(format!("Max entries: {}", map.max_entries)),
+        Line::from(format!("Flags: {}", map.flags)),
+        Line::from(format!("Programs: {}", map.program_ids.len())),
+    ]
+}
+
+fn link_detail_lines(link: &Link) -> Vec<Line<'static>> {
+    vec![
+        Line::from(format!("Link ID: {}", link.id.0)),
+        Line::from(format!("Type: {}", link.kind)),
+        Line::from(format!(
+            "Program: {}",
+            link.program_id
+                .map(|id| id.0.to_string())
+                .unwrap_or_else(|| "-".into())
+        )),
+        Line::from(format!("Target: {}", link.target.as_deref().unwrap_or("-"))),
+        Line::from(format!(
+            "Attachment: {}",
+            link.attachment_id
+                .map(|id| id.0.to_string())
+                .unwrap_or_else(|| "-".into())
+        )),
+    ]
+}
+
+fn btf_detail_lines(btf: &Btf) -> Vec<Line<'static>> {
+    vec![
+        Line::from(format!(
+            "BTF Name: {}",
+            btf.name.as_deref().unwrap_or("unnamed")
+        )),
+        Line::from(format!("ID: {}", btf.id.0)),
+        Line::from(format!(
+            "Size: {}",
+            btf.size
+                .map(|value| value.to_string())
+                .unwrap_or_else(|| "-".into())
+        )),
+        Line::from(format!("Kernel BTF: {}", btf.is_kernel)),
+        Line::from(format!("Programs: {}", btf.program_ids.len())),
+        Line::from(format!("Maps: {}", btf.map_ids.len())),
+    ]
+}
+
+fn attachment_detail_lines(attachment: &Attachment) -> Vec<Line<'static>> {
+    vec![
+        Line::from(format!("Attachment: {}", attachment.name)),
+        Line::from(format!("ID: {}", attachment.id.0)),
+        Line::from(format!("Kind: {}", attachment.kind)),
+        Line::from(format!(
+            "Target: {}",
+            attachment.target.as_deref().unwrap_or("-")
+        )),
+        Line::from(format!(
+            "Program: {}",
+            attachment
+                .program_id
+                .map(|id| id.0.to_string())
+                .unwrap_or_else(|| "-".into())
+        )),
+        Line::from(format!(
+            "Link: {}",
+            attachment
+                .link_id
+                .map(|id| id.0.to_string())
+                .unwrap_or_else(|| "-".into())
+        )),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use bpfui_core::{
+        Attachment, AttachmentId, AttachmentKind, BpfType, Collection, EntityId, Link, LinkId, Map,
+        MapId, Program, ProgramId, Snapshot,
+    };
+
+    use super::{App, Focus};
+
+    fn sample_snapshot() -> Snapshot {
+        Snapshot::from_parts(
+            vec![Program {
+                id: ProgramId(1),
+                name: "xdp_ingress".into(),
+                kind: BpfType("xdp".into()),
+                attach_type: Some("xdp".into()),
+                tag: None,
+                owner_uid: Some(0),
+                btf_id: None,
+                map_ids: vec![MapId(2)],
+                link_ids: vec![LinkId(3)],
+                attachment_ids: vec![AttachmentId(4)],
+            }],
+            vec![Map {
+                id: MapId(2),
+                name: "stats".into(),
+                kind: BpfType("array".into()),
+                key_size: 4,
+                value_size: 8,
+                max_entries: 128,
+                flags: 0,
+                btf_id: None,
+                program_ids: vec![],
+            }],
+            vec![Link {
+                id: LinkId(3),
+                kind: BpfType("xdp".into()),
+                program_id: Some(ProgramId(1)),
+                target: Some("ifindex=2".into()),
+                attachment_id: Some(AttachmentId(4)),
+            }],
+            vec![],
+            vec![Attachment {
+                id: AttachmentId(4),
+                kind: AttachmentKind::Network,
+                name: "eth0 ingress".into(),
+                target: Some("ifindex=2".into()),
+                program_id: Some(ProgramId(1)),
+                link_id: Some(LinkId(3)),
+            }],
+        )
+    }
+
+    #[test]
+    fn drill_in_and_back_round_trip() {
+        let mut app = App::new(sample_snapshot(), Collection::Programs, String::new(), None);
+
+        assert_eq!(app.selected_entity(), Some(EntityId::Program(ProgramId(1))));
+        app.activate();
+        assert_eq!(app.focus(), Focus::Related);
+        app.activate();
+        assert_eq!(app.selected_entity(), Some(EntityId::Map(MapId(2))));
+        app.back();
+        assert_eq!(app.selected_entity(), Some(EntityId::Program(ProgramId(1))));
+    }
+
+    #[test]
+    fn refresh_preserves_selection_when_entity_still_exists() {
+        let mut app = App::new(sample_snapshot(), Collection::Maps, String::new(), None);
+        assert_eq!(app.selected_entity(), Some(EntityId::Map(MapId(2))));
+
+        let refreshed = sample_snapshot();
+        app.refresh(refreshed, None);
+
+        assert_eq!(app.selected_entity(), Some(EntityId::Map(MapId(2))));
+    }
+
+    #[test]
+    fn filter_changes_visible_selection() {
+        let mut app = App::new(sample_snapshot(), Collection::Programs, String::new(), None);
+        app.focus_filter();
+        app.push_filter_char('z');
+        assert_eq!(app.selected_entity(), None);
+        app.pop_filter_char();
+        assert_eq!(app.selected_entity(), Some(EntityId::Program(ProgramId(1))));
+    }
+}

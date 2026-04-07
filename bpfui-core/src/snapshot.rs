@@ -8,7 +8,7 @@ use crate::{
 };
 
 /// A top-level collection displayed by the UI.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Collection {
     /// Programs collection.
     Programs,

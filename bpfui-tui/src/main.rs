@@ -2,7 +2,23 @@
 
 //! Terminal entrypoint for `bpfui`.
 
-use clap::Parser;
+mod app;
+
+use std::{
+    io::{self, Stdout},
+    time::{Duration, Instant},
+};
+
+use app::App;
+use bpfui_core::{Collection, Snapshot};
+use clap::{Parser, ValueEnum};
+use crossterm::{
+    event::{self, Event, KeyCode, KeyEventKind, KeyModifiers},
+    execute,
+    terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
+};
+use ratatui::{backend::CrosstermBackend, Terminal};
+use tracing_subscriber::EnvFilter;
 
 /// Command-line arguments for the `bpfui` TUI.
 #[derive(Debug, Parser)]
@@ -11,10 +27,176 @@ struct Cli {
     /// Refresh interval in seconds.
     #[arg(long, default_value_t = 5)]
     refresh_secs: u64,
+    /// Collection to show initially.
+    #[arg(long, value_enum, default_value_t = InitialCollection::Programs)]
+    initial_view: InitialCollection,
+    /// Optional initial filter string.
+    #[arg(long, default_value_t = String::new())]
+    filter: String,
+    /// Enable verbose logging.
+    #[arg(long, default_value_t = false)]
+    verbose: bool,
+}
+
+/// Selectable initial collections for the first view.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]
+enum InitialCollection {
+    /// Programs collection.
+    Programs,
+    /// Maps collection.
+    Maps,
+    /// Links collection.
+    Links,
+    /// BTF collection.
+    Btf,
+    /// Attachments collection.
+    Attachments,
+}
+
+impl From<InitialCollection> for Collection {
+    fn from(value: InitialCollection) -> Self {
+        match value {
+            InitialCollection::Programs => Collection::Programs,
+            InitialCollection::Maps => Collection::Maps,
+            InitialCollection::Links => Collection::Links,
+            InitialCollection::Btf => Collection::Btf,
+            InitialCollection::Attachments => Collection::Attachments,
+        }
+    }
 }
 
 /// Program entrypoint.
-fn main() {
-    let _cli = Cli::parse();
-    println!("bpfui workspace initialized");
+fn main() -> io::Result<()> {
+    let cli = Cli::parse();
+    init_tracing(cli.verbose);
+
+    let (snapshot, error_message) = load_snapshot_state();
+    let mut app = App::new(snapshot, cli.initial_view.into(), cli.filter, error_message);
+    let mut terminal = init_terminal()?;
+    let result = run_app(
+        &mut terminal,
+        &mut app,
+        Duration::from_secs(cli.refresh_secs),
+    );
+    restore_terminal(&mut terminal)?;
+    result
+}
+
+fn init_tracing(verbose: bool) {
+    let filter = if verbose {
+        EnvFilter::new("debug")
+    } else {
+        EnvFilter::new("info")
+    };
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_writer(io::stderr)
+        .try_init();
+}
+
+fn load_snapshot_state() -> (Snapshot, Option<String>) {
+    match Snapshot::load() {
+        Ok(snapshot) => (snapshot, None),
+        Err(error) => (Snapshot::default(), Some(error.to_string())),
+    }
+}
+
+fn init_terminal() -> io::Result<Terminal<CrosstermBackend<Stdout>>> {
+    enable_raw_mode()?;
+    let mut stdout = io::stdout();
+    execute!(stdout, EnterAlternateScreen)?;
+    Terminal::new(CrosstermBackend::new(stdout))
+}
+
+fn restore_terminal(terminal: &mut Terminal<CrosstermBackend<Stdout>>) -> io::Result<()> {
+    disable_raw_mode()?;
+    execute!(terminal.backend_mut(), LeaveAlternateScreen)?;
+    terminal.show_cursor()?;
+    Ok(())
+}
+
+fn run_app(
+    terminal: &mut Terminal<CrosstermBackend<Stdout>>,
+    app: &mut App,
+    refresh_interval: Duration,
+) -> io::Result<()> {
+    let mut last_refresh = Instant::now();
+
+    loop {
+        terminal.draw(|frame| app.render(frame))?;
+
+        let poll_timeout = refresh_interval
+            .checked_sub(last_refresh.elapsed())
+            .unwrap_or(Duration::ZERO);
+
+        if event::poll(poll_timeout)? {
+            if let Event::Key(key) = event::read()? {
+                if key.kind != KeyEventKind::Press {
+                    continue;
+                }
+
+                if handle_key(app, key.code, key.modifiers) {
+                    break;
+                }
+            }
+        }
+
+        if last_refresh.elapsed() >= refresh_interval {
+            let (snapshot, error_message) = load_snapshot_state();
+            app.refresh(snapshot, error_message);
+            last_refresh = Instant::now();
+        }
+    }
+
+    Ok(())
+}
+
+fn handle_key(app: &mut App, code: KeyCode, modifiers: KeyModifiers) -> bool {
+    match code {
+        KeyCode::Char('q') => true,
+        KeyCode::Tab => {
+            app.cycle_focus();
+            false
+        }
+        KeyCode::Enter => {
+            app.activate();
+            false
+        }
+        KeyCode::Char('b') => {
+            app.back();
+            false
+        }
+        KeyCode::Esc => {
+            app.leave_filter();
+            false
+        }
+        KeyCode::Char('/') => {
+            app.focus_filter();
+            false
+        }
+        KeyCode::Char('r') => {
+            let (snapshot, error_message) = load_snapshot_state();
+            app.refresh(snapshot, error_message);
+            false
+        }
+        KeyCode::Down | KeyCode::Char('j') => {
+            app.next();
+            false
+        }
+        KeyCode::Up | KeyCode::Char('k') => {
+            app.previous();
+            false
+        }
+        KeyCode::Backspace if app.focus() == app::Focus::Filter => {
+            app.pop_filter_char();
+            false
+        }
+        KeyCode::Char(ch)
+            if app.focus() == app::Focus::Filter && !modifiers.contains(KeyModifiers::CONTROL) =>
+        {
+            app.push_filter_char(ch);
+            false
+        }
+        _ => false,
+    }
 }
