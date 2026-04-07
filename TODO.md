@@ -8,9 +8,9 @@
 
 ## Core Domain Model
 
-- [ ] Add documented entity types for programs, maps, links, BTF, and attachments
-- [ ] Add a snapshot API with relationship queries
-- [ ] Add tests for relationship resolution and empty-state handling
+- [x] Add documented entity types for programs, maps, links, BTF, and attachments
+- [x] Add a snapshot API with relationship queries
+- [x] Add tests for relationship resolution and empty-state handling
 
 ## Linux Collector
 

@@ -3,5 +3,12 @@
 //! Core domain model and snapshot loading for `bpfui`.
 
 mod error;
+mod model;
+mod snapshot;
 
 pub use error::{Error, Result};
+pub use model::{
+    Attachment, AttachmentId, AttachmentKind, BpfType, Btf, BtfId, EntityId, Link, LinkId, Map,
+    MapId, Program, ProgramId,
+};
+pub use snapshot::{Collection, Snapshot};
