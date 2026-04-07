@@ -28,4 +28,4 @@
 
 ## Documentation
 
-- [ ] Expand `README.md` with usage and architecture notes
+- [x] Expand `README.md` with usage and architecture notes
