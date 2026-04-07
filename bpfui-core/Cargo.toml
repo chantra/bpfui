@@ -9,5 +9,4 @@ authors.workspace = true
 thiserror.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
-libbpf-rs = "0.25"
-
+libbpf-rs = "0.26"

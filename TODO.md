@@ -14,9 +14,9 @@
 
 ## Linux Collector
 
-- [ ] Add Linux-only libbpf-rs inventory collection
-- [ ] Add unsupported-platform behavior for non-Linux builds
-- [ ] Add tests for collector error handling
+- [x] Add Linux-only libbpf-rs inventory collection
+- [x] Add unsupported-platform behavior for non-Linux builds
+- [x] Add tests for collector error handling
 
 ## TUI
 

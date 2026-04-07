@@ -3,6 +3,8 @@
 //! Core domain model and snapshot loading for `bpfui`.
 
 mod error;
+#[cfg(target_os = "linux")]
+mod linux;
 mod model;
 mod snapshot;
 

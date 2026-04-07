@@ -3,8 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{
-    Attachment, AttachmentId, Btf, BtfId, EntityId, Error, Link, LinkId, Map, MapId, Program,
-    ProgramId, Result,
+    Attachment, AttachmentId, Btf, BtfId, EntityId, Link, LinkId, Map, MapId, Program, ProgramId,
+    Result,
 };
 
 /// A top-level collection displayed by the UI.
@@ -397,6 +397,15 @@ mod tests {
             .is_empty());
         assert!(snapshot.programs().is_empty());
         assert!(snapshot.maps().is_empty());
+    }
+
+    #[test]
+    #[cfg(not(target_os = "linux"))]
+    fn snapshot_load_is_unsupported_on_non_linux() {
+        assert!(matches!(
+            Snapshot::load(),
+            Err(crate::Error::UnsupportedPlatform)
+        ));
     }
 
     #[test]
