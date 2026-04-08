@@ -9,7 +9,7 @@ DOCKER_RUN_COMMON = docker run --rm \
 	-e CARGO_HOME=$(CARGO_HOME) \
 	-w /workspace
 
-.PHONY: image shell test run fmt
+.PHONY: image shell test run fmt clippy
 
 image:
 	docker build -f Dockerfile.dev -t $(IMAGE) .
@@ -38,3 +38,6 @@ fmt: image
 	$(DOCKER_RUN_COMMON) \
 		$(IMAGE) cargo fmt --all
 
+clippy: image
+	$(DOCKER_RUN_COMMON) \
+		$(IMAGE) cargo clippy --workspace --all-targets -- -D warnings
