@@ -54,6 +54,7 @@ fn program_from_info(info: libbpf_rs::query::ProgramInfo) -> Program {
         owner_uid: Some(info.created_by_uid),
         btf_id: non_zero_btf_id(info.btf_id),
         pin_path: None,
+        runtime_stats: None,
         map_ids: info.map_ids.into_iter().map(MapId).collect(),
         link_ids: Vec::new(),
         attachment_ids: Vec::new(),

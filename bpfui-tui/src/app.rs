@@ -1080,6 +1080,7 @@ mod tests {
                 owner_uid: Some(0),
                 btf_id: None,
                 pin_path: None,
+                runtime_stats: None,
                 map_ids: vec![MapId(2)],
                 link_ids: vec![LinkId(3)],
                 attachment_ids: vec![AttachmentId(4)],

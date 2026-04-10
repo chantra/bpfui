@@ -2,6 +2,8 @@
 
 use std::fmt;
 
+use crate::ProgramRuntimeStats;
+
 /// Identifier of a BPF program.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct ProgramId(pub u32);
@@ -66,6 +68,8 @@ pub struct Program {
     pub btf_id: Option<BtfId>,
     /// Best-effort bpffs pin path for this program.
     pub pin_path: Option<String>,
+    /// Cumulative runtime stats when runtime accounting is enabled.
+    pub runtime_stats: Option<ProgramRuntimeStats>,
     /// Related maps referenced by the program.
     pub map_ids: Vec<MapId>,
     /// Related links referencing the program.

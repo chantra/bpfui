@@ -40,8 +40,8 @@
 ## Program Stats
 
 - [x] Make the workspace explicitly Linux-only
-- [ ] Add cumulative runtime fields to the program model
-- [ ] Add pure runtime stats derivation helpers
+- [x] Add cumulative runtime fields to the program model
+- [x] Add pure runtime stats derivation helpers
 - [ ] Add a Linux runtime stats guard around `BPF_ENABLE_STATS`
 - [ ] Add a TUI runtime stats toggle and program metrics view
 - [ ] Document Linux-only stats workflow and controls

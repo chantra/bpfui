@@ -10,6 +10,7 @@ mod linux;
 mod map_entries;
 mod model;
 mod snapshot;
+mod stats;
 
 pub use error::{Error, Result};
 pub use map_entries::{MapEntries, MapEntry, MapEntryValue};
@@ -18,3 +19,6 @@ pub use model::{
     MapId, Program, ProgramId,
 };
 pub use snapshot::{Collection, Snapshot};
+pub use stats::{
+    derive_program_metrics, snapshot_program_runtime_stats, ProgramMetrics, ProgramRuntimeStats,
+};
