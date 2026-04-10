@@ -695,8 +695,21 @@ fn link_label(link: &Link) -> String {
 }
 
 fn btf_label(btf: &Btf) -> String {
-    let name = btf.name.as_deref().unwrap_or("unnamed");
-    format!("{name} [btf] #{}", btf.id.0)
+    format!("{} [btf] #{}", btf_display_name(btf), btf.id.0)
+}
+
+fn btf_display_name(btf: &Btf) -> String {
+    if let Some(name) = btf.name.as_deref().filter(|name| !name.is_empty()) {
+        return name.to_string();
+    }
+
+    if btf.is_kernel {
+        "vmlinux".to_string()
+    } else if let Some(size) = btf.size {
+        format!("anonymous ({size} bytes)")
+    } else {
+        "anonymous".to_string()
+    }
 }
 
 fn attachment_label(attachment: &Attachment) -> String {
@@ -763,10 +776,8 @@ fn link_detail_lines(link: &Link) -> Vec<Line<'static>> {
 
 fn btf_detail_lines(btf: &Btf) -> Vec<Line<'static>> {
     vec![
-        Line::from(format!(
-            "BTF Name: {}",
-            btf.name.as_deref().unwrap_or("unnamed")
-        )),
+        Line::from(format!("Label: {}", btf_display_name(btf))),
+        Line::from(format!("Raw name: {}", btf.name.as_deref().unwrap_or("-"))),
         Line::from(format!("ID: {}", btf.id.0)),
         Line::from(format!(
             "Size: {}",
@@ -933,5 +944,31 @@ mod tests {
         );
         assert_eq!(super::entity_badge(EntityId::Map(MapId(2))).0, "MAP");
         assert_eq!(super::entity_badge(EntityId::Link(LinkId(3))).0, "LINK");
+    }
+
+    #[test]
+    fn unnamed_btf_entries_get_useful_fallback_labels() {
+        let anonymous = bpfui_core::Btf {
+            id: bpfui_core::BtfId(9),
+            name: None,
+            size: Some(2048),
+            is_kernel: false,
+            program_ids: vec![],
+            map_ids: vec![],
+        };
+        let kernel = bpfui_core::Btf {
+            id: bpfui_core::BtfId(1),
+            name: None,
+            size: Some(4096),
+            is_kernel: true,
+            program_ids: vec![],
+            map_ids: vec![],
+        };
+
+        assert_eq!(
+            super::btf_display_name(&anonymous),
+            "anonymous (2048 bytes)"
+        );
+        assert_eq!(super::btf_display_name(&kernel), "vmlinux");
     }
 }
