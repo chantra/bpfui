@@ -52,4 +52,4 @@
 - [x] Add a native raw-BTF parser and summary model
 - [x] Surface parsed BTF summaries in the detail pane
 - [x] Add a read-only BTF type dump overlay
-- [ ] Document BTF browsing controls and behavior
+- [x] Document BTF browsing controls and behavior

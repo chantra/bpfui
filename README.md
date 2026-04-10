@@ -23,6 +23,7 @@ The TUI currently supports:
 - inline filtering of the active collection
 - periodic refresh of the snapshot
 - session-level runtime stats sampling for programs
+- BTF ownership labeling, summary details, and a read-only type viewer
 
 Map key/value browsing and stats are read-only. The current UI focuses on inventory, metadata, relationship traversal, and live runtime inspection.
 
@@ -34,6 +35,7 @@ Map key/value browsing and stats are read-only. The current UI focuses on invent
 - `Enter`: open the focused selection
 - `b`: navigate back to the previous entity
 - `v`: open the selected map's entry viewer
+- `t` / `D`: open the selected BTF object's type viewer
 - `s`: toggle runtime stats sampling
 - `/`: edit the active filter
 - `Esc`: leave filter mode
@@ -56,6 +58,24 @@ The detail pane for programs shows both the cumulative kernel counters and the d
 - events per second
 - CPU usage as a percentage of one CPU
 - cumulative run time, run count, and recursion misses
+
+## BTF browsing
+
+BTF objects are now labeled using a best-effort ownership model instead of only raw kernel names.
+
+- kernel BTF stays labeled as `vmlinux`
+- anonymous program-owned BTF objects are labeled from the owning program when possible
+- anonymous map-owned BTF objects are labeled from the owning map when possible
+- mixed or shared BTF objects fall back to object counts
+
+The BTF detail pane shows:
+
+- owner classification and synthetic owner label
+- total parsed type count
+- a kind breakdown for important BTF kinds
+- short previews of named functions, structs/unions, variables, and datasecs
+
+For deeper inspection, press `t` or `D` on a selected BTF item to open a read-only type viewer overlay backed by the native parser. This viewer renders compact one-line summaries for parsed BTF types without shelling out to `bpftool`.
 
 ## Linux collector
 
