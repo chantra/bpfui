@@ -35,15 +35,7 @@ pub struct Snapshot {
 impl Snapshot {
     /// Loads a fresh snapshot from the current system.
     pub fn load() -> Result<Self> {
-        #[cfg(target_os = "linux")]
-        {
-            crate::linux::load_snapshot()
-        }
-
-        #[cfg(not(target_os = "linux"))]
-        {
-            Err(crate::Error::UnsupportedPlatform)
-        }
+        crate::linux::load_snapshot()
     }
 
     /// Builds a snapshot from already-collected entities, normalizing relationships.
@@ -400,15 +392,6 @@ mod tests {
             .is_empty());
         assert!(snapshot.programs().is_empty());
         assert!(snapshot.maps().is_empty());
-    }
-
-    #[test]
-    #[cfg(not(target_os = "linux"))]
-    fn snapshot_load_is_unsupported_on_non_linux() {
-        assert!(matches!(
-            Snapshot::load(),
-            Err(crate::Error::UnsupportedPlatform)
-        ));
     }
 
     #[test]

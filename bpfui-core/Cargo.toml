@@ -6,7 +6,5 @@ license.workspace = true
 authors.workspace = true
 
 [dependencies]
-thiserror.workspace = true
-
-[target.'cfg(target_os = "linux")'.dependencies]
 libbpf-rs = "0.26"
+thiserror.workspace = true

@@ -2,8 +2,10 @@
 
 //! Core domain model and snapshot loading for `bpfui`.
 
+#[cfg(not(target_os = "linux"))]
+compile_error!("bpfui-core only supports Linux hosts and targets");
+
 mod error;
-#[cfg(target_os = "linux")]
 mod linux;
 mod map_entries;
 mod model;

@@ -40,20 +40,10 @@ pub struct MapEntries {
 impl MapEntries {
     /// Loads up to `limit` entries for the given map identifier.
     pub fn load(map_id: MapId, limit: usize) -> Result<Self> {
-        #[cfg(target_os = "linux")]
-        {
-            imp::load_map_entries(map_id, limit)
-        }
-
-        #[cfg(not(target_os = "linux"))]
-        {
-            let _ = (map_id, limit);
-            Err(Error::UnsupportedPlatform)
-        }
+        imp::load_map_entries(map_id, limit)
     }
 }
 
-#[cfg(target_os = "linux")]
 mod imp {
     use libbpf_rs::{MapCore, MapFlags, MapHandle, MapType};
 

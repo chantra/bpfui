@@ -2,6 +2,9 @@
 
 //! Terminal entrypoint for `bpfui`.
 
+#[cfg(not(target_os = "linux"))]
+compile_error!("bpfui-tui only supports Linux hosts and targets");
+
 mod app;
 
 use std::{
@@ -97,7 +100,7 @@ fn init_tracing(verbose: bool) {
 fn load_snapshot_state() -> (Snapshot, Option<String>) {
     match Snapshot::load() {
         Ok(snapshot) => (snapshot, None),
-        Err(error) => (Snapshot::default(), Some(error.to_string())),
+        Err(error) => panic!("failed to load BPF snapshot: {error}"),
     }
 }
 
