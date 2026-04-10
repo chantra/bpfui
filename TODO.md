@@ -45,3 +45,11 @@
 - [x] Add a Linux runtime stats guard around `BPF_ENABLE_STATS`
 - [x] Add a TUI runtime stats toggle and program metrics view
 - [x] Document Linux-only stats workflow and controls
+
+## BTF Browsing
+
+- [ ] Add richer BTF ownership labels and detail metadata
+- [ ] Add a native raw-BTF parser and summary model
+- [ ] Surface parsed BTF summaries in the detail pane
+- [ ] Add a read-only BTF type dump overlay
+- [ ] Document BTF browsing controls and behavior
