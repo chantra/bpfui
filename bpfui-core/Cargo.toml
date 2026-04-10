@@ -6,5 +6,7 @@ license.workspace = true
 authors.workspace = true
 
 [dependencies]
+libbpf-sys = "1.7.0"
 libbpf-rs = "0.26"
+libc = "0.2"
 thiserror.workspace = true

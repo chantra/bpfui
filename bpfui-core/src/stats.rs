@@ -1,8 +1,13 @@
 //! Runtime statistics helpers for BPF programs.
 
-use std::{collections::BTreeMap, time::Duration};
+use std::{
+    collections::BTreeMap,
+    io,
+    os::fd::{FromRawFd, OwnedFd},
+    time::Duration,
+};
 
-use crate::{ProgramId, Snapshot};
+use crate::{Error, ProgramId, Result, Snapshot};
 
 /// Cumulative runtime counters reported by the kernel for a program.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -30,6 +35,51 @@ pub struct ProgramMetrics {
     pub run_cnt_delta: u64,
     /// Delta in recursion misses for the sampling window.
     pub recursion_misses_delta: u64,
+}
+
+/// RAII handle that keeps kernel runtime accounting enabled while it is alive.
+#[derive(Debug)]
+pub struct RuntimeStatsGuard {
+    fd: OwnedFd,
+}
+
+impl RuntimeStatsGuard {
+    /// Enables kernel runtime accounting for BPF programs.
+    pub fn enable() -> Result<Self> {
+        Self::enable_with(|stats_type| {
+            // SAFETY: `bpf_enable_stats` does not retain the provided scalar value.
+            unsafe { libbpf_sys::bpf_enable_stats(stats_type) }
+        })
+    }
+
+    fn enable_with<F>(enable: F) -> Result<Self>
+    where
+        F: FnOnce(libbpf_sys::bpf_stats_type) -> i32,
+    {
+        let fd = enable(libbpf_sys::BPF_STATS_RUN_TIME);
+        if fd < 0 {
+            return Err(Error::Query(format!(
+                "failed to enable BPF runtime stats: {}",
+                io::Error::last_os_error()
+            )));
+        }
+
+        // SAFETY: `bpf_enable_stats` returns an owned file descriptor on success.
+        let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+        Ok(Self { fd })
+    }
+
+    #[cfg(test)]
+    fn from_owned_fd(fd: OwnedFd) -> Self {
+        Self { fd }
+    }
+
+    /// Returns the raw file descriptor used to keep runtime accounting enabled.
+    pub fn as_raw_fd(&self) -> i32 {
+        use std::os::fd::AsRawFd;
+
+        self.fd.as_raw_fd()
+    }
 }
 
 /// Extracts cumulative runtime stats for every program that currently exposes them.
@@ -90,11 +140,16 @@ pub fn derive_program_metrics(
 
 #[cfg(test)]
 mod tests {
-    use std::{collections::BTreeMap, time::Duration};
+    use std::{
+        collections::BTreeMap,
+        io,
+        os::fd::{AsRawFd, FromRawFd, OwnedFd},
+        time::Duration,
+    };
 
     use crate::{
         derive_program_metrics, snapshot_program_runtime_stats, BpfType, Program, ProgramId,
-        Snapshot,
+        RuntimeStatsGuard, Snapshot,
     };
 
     use super::ProgramRuntimeStats;
@@ -208,5 +263,31 @@ mod tests {
                 recursion_misses: 1,
             })
         );
+    }
+
+    #[test]
+    fn enable_runtime_stats_maps_kernel_errors() {
+        let error = RuntimeStatsGuard::enable_with(|_| -1).unwrap_err();
+        assert!(error
+            .to_string()
+            .contains("failed to enable BPF runtime stats"));
+    }
+
+    #[test]
+    fn runtime_stats_guard_closes_its_file_descriptor_on_drop() {
+        let original_fd = unsafe { libc::dup(libc::STDERR_FILENO) };
+        assert!(original_fd >= 0);
+        // SAFETY: `dup` returns a new owned file descriptor on success.
+        let owned_fd = unsafe { OwnedFd::from_raw_fd(original_fd) };
+        let raw_fd = owned_fd.as_raw_fd();
+        let guard = RuntimeStatsGuard::from_owned_fd(owned_fd);
+
+        assert_eq!(guard.as_raw_fd(), raw_fd);
+        drop(guard);
+
+        // SAFETY: `fcntl` does not retain the fd and is used only to verify closure.
+        let result = unsafe { libc::fcntl(raw_fd, libc::F_GETFD) };
+        assert_eq!(result, -1);
+        assert_eq!(io::Error::last_os_error().raw_os_error(), Some(libc::EBADF));
     }
 }

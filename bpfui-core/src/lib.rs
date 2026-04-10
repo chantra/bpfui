@@ -21,4 +21,5 @@ pub use model::{
 pub use snapshot::{Collection, Snapshot};
 pub use stats::{
     derive_program_metrics, snapshot_program_runtime_stats, ProgramMetrics, ProgramRuntimeStats,
+    RuntimeStatsGuard,
 };

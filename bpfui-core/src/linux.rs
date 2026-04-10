@@ -11,7 +11,7 @@ use libbpf_rs::{
 
 use crate::{
     Attachment, AttachmentId, AttachmentKind, BpfType, Btf, BtfId, Link, LinkId, Map, MapId,
-    Program, ProgramId, Snapshot,
+    Program, ProgramId, ProgramRuntimeStats, Snapshot,
 };
 
 /// Loads a fully resolved snapshot from the running Linux system.
@@ -54,7 +54,11 @@ fn program_from_info(info: libbpf_rs::query::ProgramInfo) -> Program {
         owner_uid: Some(info.created_by_uid),
         btf_id: non_zero_btf_id(info.btf_id),
         pin_path: None,
-        runtime_stats: None,
+        runtime_stats: Some(ProgramRuntimeStats {
+            run_time_ns: info.run_time_ns,
+            run_cnt: info.run_cnt,
+            recursion_misses: info.recursion_misses,
+        }),
         map_ids: info.map_ids.into_iter().map(MapId).collect(),
         link_ids: Vec::new(),
         attachment_ids: Vec::new(),
