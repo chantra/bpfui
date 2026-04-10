@@ -53,3 +53,10 @@
 - [x] Surface parsed BTF summaries in the detail pane
 - [x] Add a read-only BTF type dump overlay
 - [x] Document BTF browsing controls and behavior
+
+## BTF C View
+
+- [ ] Extend native BTF parsing to structured typed records
+- [ ] Add dependency-aware C declaration rendering
+- [ ] Add a read-only BTF C-view overlay
+- [ ] Document BTF C-view controls and behavior
