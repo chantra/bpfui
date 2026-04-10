@@ -8,7 +8,7 @@ use bpfui_core::{Attachment, Btf, Collection, EntityId, Link, Map, Program, Snap
 use ratatui::{
     layout::Alignment,
     layout::{Constraint, Direction, Layout, Rect},
-    style::{Modifier, Style},
+    style::{Color, Modifier, Style},
     text::{Line, Text},
     widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph, Wrap},
     Frame,
@@ -318,7 +318,7 @@ impl App {
                     "Collections",
                     self.current_focus == Focus::Collections,
                 ))
-                .highlight_style(selected_style()),
+                .highlight_style(selected_style(self.current_focus == Focus::Collections)),
             area,
             &mut state,
         );
@@ -334,7 +334,7 @@ impl App {
         frame.render_stateful_widget(
             List::new(items)
                 .block(focus_block("Items", self.current_focus == Focus::Items))
-                .highlight_style(selected_style()),
+                .highlight_style(selected_style(self.current_focus == Focus::Items)),
             area,
             &mut state,
         );
@@ -363,7 +363,7 @@ impl App {
         frame.render_stateful_widget(
             List::new(items)
                 .block(focus_block("Related", self.current_focus == Focus::Related))
-                .highlight_style(selected_style()),
+                .highlight_style(selected_style(self.current_focus == Focus::Related)),
             area,
             &mut state,
         );
@@ -577,20 +577,51 @@ fn collection_title(collection: Collection) -> &'static str {
     }
 }
 
-fn selected_style() -> Style {
-    Style::default().add_modifier(Modifier::REVERSED | Modifier::BOLD)
+fn selected_style(focused: bool) -> Style {
+    if focused {
+        Style::default()
+            .fg(Color::Black)
+            .bg(Color::Cyan)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::default()
+            .fg(Color::White)
+            .bg(Color::DarkGray)
+            .add_modifier(Modifier::BOLD)
+    }
 }
 
 fn focus_block(title: &str, focused: bool) -> Block<'static> {
-    let border_style = if focused {
-        Style::default().add_modifier(Modifier::BOLD)
+    let (title, border_style, title_style) = if focused {
+        (
+            focus_title(title, focused),
+            Style::default()
+                .fg(Color::Cyan)
+                .add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(Color::Cyan)
+                .add_modifier(Modifier::BOLD),
+        )
     } else {
-        Style::default()
+        (
+            focus_title(title, focused),
+            Style::default().fg(Color::DarkGray),
+            Style::default().fg(Color::Gray),
+        )
     };
     Block::default()
         .borders(Borders::ALL)
-        .title(title.to_string())
+        .title(title)
+        .title_style(title_style)
         .border_style(border_style)
+}
+
+fn focus_title(title: &str, focused: bool) -> String {
+    if focused {
+        format!("{title} [active]")
+    } else {
+        title.to_string()
+    }
 }
 
 fn wrap_next(index: usize, len: usize) -> usize {
@@ -865,5 +896,11 @@ mod tests {
         assert!(app.help_open());
         app.close_help();
         assert!(!app.help_open());
+    }
+
+    #[test]
+    fn focused_panel_title_is_marked_active() {
+        assert_eq!(super::focus_title("Items", true), "Items [active]");
+        assert_eq!(super::focus_title("Items", false), "Items");
     }
 }
