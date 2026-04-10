@@ -334,6 +334,7 @@ mod tests {
                 tag: Some("abcd".into()),
                 owner_uid: Some(0),
                 btf_id: Some(BtfId(7)),
+                pin_path: None,
                 map_ids: vec![MapId(1), MapId(1)],
                 link_ids: vec![],
                 attachment_ids: vec![],
@@ -347,6 +348,7 @@ mod tests {
                 max_entries: 16,
                 flags: 0,
                 btf_id: Some(BtfId(7)),
+                pin_path: None,
                 program_ids: vec![],
             }],
             vec![Link {
@@ -355,6 +357,7 @@ mod tests {
                 program_id: Some(ProgramId(10)),
                 target: Some("ifindex=2".into()),
                 attachment_id: Some(AttachmentId(31)),
+                pin_path: None,
             }],
             vec![Btf {
                 id: BtfId(7),
@@ -419,6 +422,7 @@ mod tests {
                 tag: None,
                 owner_uid: None,
                 btf_id: None,
+                pin_path: None,
                 map_ids: vec![MapId(8)],
                 link_ids: vec![LinkId(9)],
                 attachment_ids: vec![AttachmentId(11)],
@@ -432,6 +436,7 @@ mod tests {
                 max_entries: 1024,
                 flags: 0,
                 btf_id: None,
+                pin_path: None,
                 program_ids: vec![],
             }],
             vec![Link {
@@ -440,6 +445,7 @@ mod tests {
                 program_id: Some(ProgramId(3)),
                 target: Some("/sys/fs/cgroup/demo".into()),
                 attachment_id: Some(AttachmentId(11)),
+                pin_path: None,
             }],
             vec![],
             vec![Attachment {

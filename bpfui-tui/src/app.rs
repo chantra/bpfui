@@ -1042,6 +1042,7 @@ mod tests {
                 tag: None,
                 owner_uid: Some(0),
                 btf_id: None,
+                pin_path: None,
                 map_ids: vec![MapId(2)],
                 link_ids: vec![LinkId(3)],
                 attachment_ids: vec![AttachmentId(4)],
@@ -1055,6 +1056,7 @@ mod tests {
                 max_entries: 128,
                 flags: 0,
                 btf_id: None,
+                pin_path: None,
                 program_ids: vec![],
             }],
             vec![Link {
@@ -1063,6 +1065,7 @@ mod tests {
                 program_id: Some(ProgramId(1)),
                 target: Some("ifindex=2".into()),
                 attachment_id: Some(AttachmentId(4)),
+                pin_path: None,
             }],
             vec![],
             vec![Attachment {

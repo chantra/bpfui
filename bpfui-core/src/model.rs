@@ -64,6 +64,8 @@ pub struct Program {
     pub owner_uid: Option<u32>,
     /// BTF object used by this program.
     pub btf_id: Option<BtfId>,
+    /// Best-effort bpffs pin path for this program.
+    pub pin_path: Option<String>,
     /// Related maps referenced by the program.
     pub map_ids: Vec<MapId>,
     /// Related links referencing the program.
@@ -91,6 +93,8 @@ pub struct Map {
     pub flags: u32,
     /// BTF object describing the map.
     pub btf_id: Option<BtfId>,
+    /// Best-effort bpffs pin path for this map.
+    pub pin_path: Option<String>,
     /// Programs associated with the map.
     pub program_ids: Vec<ProgramId>,
 }
@@ -108,6 +112,8 @@ pub struct Link {
     pub target: Option<String>,
     /// Related attachment abstraction when one is inferred.
     pub attachment_id: Option<AttachmentId>,
+    /// Best-effort bpffs pin path for this link.
+    pub pin_path: Option<String>,
 }
 
 /// A discovered BTF object.
