@@ -889,15 +889,32 @@ fn centered_rect(horizontal_percent: u16, vertical_percent: u16, area: Rect) -> 
 }
 
 fn program_label(program: &Program) -> String {
-    format!("{} [{}] #{}", program.name, program.kind, program.id.0)
+    format!(
+        "{} [{}] #{}{}",
+        program.name,
+        program.kind,
+        program.id.0,
+        pinned_suffix(program.pin_path.as_deref())
+    )
 }
 
 fn map_label(map: &Map) -> String {
-    format!("{} [{}] #{}", map.name, map.kind, map.id.0)
+    format!(
+        "{} [{}] #{}{}",
+        map.name,
+        map.kind,
+        map.id.0,
+        pinned_suffix(map.pin_path.as_deref())
+    )
 }
 
 fn link_label(link: &Link) -> String {
-    format!("link #{} [{}]", link.id.0, link.kind)
+    format!(
+        "link #{} [{}]{}",
+        link.id.0,
+        link.kind,
+        pinned_suffix(link.pin_path.as_deref())
+    )
 }
 
 fn btf_label(btf: &Btf) -> String {
@@ -925,6 +942,14 @@ fn attachment_label(attachment: &Attachment) -> String {
     )
 }
 
+fn pinned_suffix(pin_path: Option<&str>) -> &'static str {
+    if pin_path.is_some() {
+        " [pinned]"
+    } else {
+        ""
+    }
+}
+
 fn program_detail_lines(program: &Program) -> Vec<Line<'static>> {
     vec![
         Line::from(format!("Program: {}", program.name)),
@@ -941,6 +966,10 @@ fn program_detail_lines(program: &Program) -> Vec<Line<'static>> {
                 .map(|id| id.0.to_string())
                 .unwrap_or_else(|| "-".into())
         )),
+        Line::from(format!(
+            "Pin path: {}",
+            program.pin_path.as_deref().unwrap_or("-")
+        )),
         Line::from(format!("Maps: {}", program.map_ids.len())),
         Line::from(format!("Links: {}", program.link_ids.len())),
         Line::from(format!("Attachments: {}", program.attachment_ids.len())),
@@ -956,6 +985,10 @@ fn map_detail_lines(map: &Map) -> Vec<Line<'static>> {
         Line::from(format!("Value size: {}", map.value_size)),
         Line::from(format!("Max entries: {}", map.max_entries)),
         Line::from(format!("Flags: {}", map.flags)),
+        Line::from(format!(
+            "Pin path: {}",
+            map.pin_path.as_deref().unwrap_or("-")
+        )),
         Line::from(format!("Programs: {}", map.program_ids.len())),
     ]
 }
@@ -971,6 +1004,10 @@ fn link_detail_lines(link: &Link) -> Vec<Line<'static>> {
                 .unwrap_or_else(|| "-".into())
         )),
         Line::from(format!("Target: {}", link.target.as_deref().unwrap_or("-"))),
+        Line::from(format!(
+            "Pin path: {}",
+            link.pin_path.as_deref().unwrap_or("-")
+        )),
         Line::from(format!(
             "Attachment: {}",
             link.attachment_id
@@ -1221,5 +1258,23 @@ mod tests {
             super::format_map_entry(&entry),
             "01 00 00 00 | u64=1 => 2a 00 00 00 | u64=42"
         );
+    }
+
+    #[test]
+    fn pinned_entities_are_marked_in_labels() {
+        let map = Map {
+            id: MapId(2),
+            name: "stats".into(),
+            kind: BpfType("array".into()),
+            key_size: 4,
+            value_size: 8,
+            max_entries: 128,
+            flags: 0,
+            btf_id: None,
+            pin_path: Some("/sys/fs/bpf/stats".into()),
+            program_ids: vec![],
+        };
+
+        assert_eq!(super::map_label(&map), "stats [array] #2 [pinned]");
     }
 }

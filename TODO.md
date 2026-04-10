@@ -35,4 +35,4 @@
 - [x] Add a core read-only map entry loading API
 - [x] Add a TUI map entry viewer
 - [x] Add best-effort pin path discovery for pinned BPF objects
-- [ ] Surface pin paths in the TUI when available
+- [x] Surface pin paths in the TUI when available
