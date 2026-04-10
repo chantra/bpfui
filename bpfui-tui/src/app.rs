@@ -6,10 +6,11 @@ use std::collections::BTreeMap;
 
 use bpfui_core::{Attachment, Btf, Collection, EntityId, Link, Map, Program, Snapshot};
 use ratatui::{
+    layout::Alignment,
     layout::{Constraint, Direction, Layout, Rect},
     style::{Modifier, Style},
     text::{Line, Text},
-    widgets::{Block, Borders, List, ListItem, ListState, Paragraph, Wrap},
+    widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph, Wrap},
     Frame,
 };
 
@@ -38,6 +39,7 @@ pub struct App {
     related_index: usize,
     history: Vec<EntityId>,
     error_message: Option<String>,
+    help_open: bool,
 }
 
 impl App {
@@ -61,6 +63,7 @@ impl App {
             related_index: 0,
             history: Vec::new(),
             error_message,
+            help_open: false,
         };
         app.ensure_valid_selection();
         app
@@ -88,6 +91,11 @@ impl App {
     /// Returns the selected related entity.
     pub fn selected_related_entity(&self) -> Option<EntityId> {
         self.related_entities().get(self.related_index).copied()
+    }
+
+    /// Returns whether the help overlay is visible.
+    pub fn help_open(&self) -> bool {
+        self.help_open
     }
 
     /// Cycles focus forward through the main panes.
@@ -219,6 +227,16 @@ impl App {
         }
     }
 
+    /// Toggles the help overlay.
+    pub fn toggle_help(&mut self) {
+        self.help_open = !self.help_open;
+    }
+
+    /// Closes the help overlay.
+    pub fn close_help(&mut self) {
+        self.help_open = false;
+    }
+
     /// Replaces the current snapshot while attempting to preserve selection.
     pub fn refresh(&mut self, snapshot: Snapshot, error_message: Option<String>) {
         let selected = self.selected_entity();
@@ -246,6 +264,9 @@ impl App {
         self.render_header(frame, chunks[0]);
         self.render_body(frame, chunks[1]);
         self.render_footer(frame, chunks[2]);
+        if self.help_open {
+            self.render_help(frame);
+        }
     }
 
     fn render_header(&self, frame: &mut Frame<'_>, area: Rect) {
@@ -357,12 +378,43 @@ impl App {
             lines.push(Line::from(format!("Status: {message}")));
         } else {
             lines.push(Line::from(
-                "Keys: q quit | Tab cycle focus | Enter open | b back | / filter | r refresh",
+                "Keys: ? help | Tab/Shift-Tab focus | Enter open | b back | / filter | r refresh | q quit",
             ));
         }
         frame.render_widget(
             Paragraph::new(Text::from(lines))
                 .block(Block::default().borders(Borders::ALL).title("Controls")),
+            area,
+        );
+    }
+
+    fn render_help(&self, frame: &mut Frame<'_>) {
+        let area = centered_rect(70, 70, frame.area());
+        let lines = vec![
+            Line::from("Navigation"),
+            Line::from("  Tab: next panel"),
+            Line::from("  Shift-Tab: previous panel"),
+            Line::from("  j / Down: move down"),
+            Line::from("  k / Up: move up"),
+            Line::from("  Enter: activate selection"),
+            Line::from("  b: back to previous entity"),
+            Line::from(""),
+            Line::from("Filtering"),
+            Line::from("  /: focus filter"),
+            Line::from("  Esc: leave filter or close help"),
+            Line::from(""),
+            Line::from("General"),
+            Line::from("  r: refresh snapshot"),
+            Line::from("  ?: toggle help"),
+            Line::from("  q: quit"),
+        ];
+
+        frame.render_widget(Clear, area);
+        frame.render_widget(
+            Paragraph::new(Text::from(lines))
+                .block(Block::default().borders(Borders::ALL).title("Help"))
+                .alignment(Alignment::Left)
+                .wrap(Wrap { trim: false }),
             area,
         );
     }
@@ -557,6 +609,25 @@ fn wrap_previous(index: usize, len: usize) -> usize {
     } else {
         index - 1
     }
+}
+
+fn centered_rect(horizontal_percent: u16, vertical_percent: u16, area: Rect) -> Rect {
+    let vertical = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Percentage((100 - vertical_percent) / 2),
+            Constraint::Percentage(vertical_percent),
+            Constraint::Percentage((100 - vertical_percent) / 2),
+        ])
+        .split(area);
+    Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([
+            Constraint::Percentage((100 - horizontal_percent) / 2),
+            Constraint::Percentage(horizontal_percent),
+            Constraint::Percentage((100 - horizontal_percent) / 2),
+        ])
+        .split(vertical[1])[1]
 }
 
 fn program_label(program: &Program) -> String {
@@ -783,5 +854,16 @@ mod tests {
         app.focus_filter();
         app.cycle_focus_backwards();
         assert_eq!(app.focus(), Focus::Related);
+    }
+
+    #[test]
+    fn help_overlay_toggles() {
+        let mut app = App::new(sample_snapshot(), Collection::Programs, String::new(), None);
+
+        assert!(!app.help_open());
+        app.toggle_help();
+        assert!(app.help_open());
+        app.close_help();
+        assert!(!app.help_open());
     }
 }

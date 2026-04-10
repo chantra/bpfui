@@ -152,8 +152,22 @@ fn run_app(
 }
 
 fn handle_key(app: &mut App, code: KeyCode, modifiers: KeyModifiers) -> bool {
+    if app.help_open() {
+        return match code {
+            KeyCode::Char('?') | KeyCode::Esc | KeyCode::Char('q') => {
+                app.close_help();
+                false
+            }
+            _ => false,
+        };
+    }
+
     match code {
         KeyCode::Char('q') => true,
+        KeyCode::Char('?') => {
+            app.toggle_help();
+            false
+        }
         KeyCode::Tab => {
             app.cycle_focus();
             false
