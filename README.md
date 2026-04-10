@@ -11,6 +11,8 @@ The project is structured as a reusable inventory crate plus a ratatui applicati
 
 All public Rust modules are built with `#![deny(missing_docs)]`.
 
+The project is explicitly Linux-only for build, test, and runtime.
+
 ## Current behavior
 
 The TUI currently supports:
@@ -20,20 +22,40 @@ The TUI currently supports:
 - drill-in navigation from the selected object into related objects
 - inline filtering of the active collection
 - periodic refresh of the snapshot
+- session-level runtime stats sampling for programs
 
-Map key/value browsing is intentionally deferred. The current UI focuses on inventory, metadata, and relationship traversal.
+Map key/value browsing and stats are read-only. The current UI focuses on inventory, metadata, relationship traversal, and live runtime inspection.
 
 ## Controls
 
 - `q`: quit
 - `Tab`: cycle focus between collections, items, and related objects
+- `Shift-Tab`: cycle focus backward
 - `Enter`: open the focused selection
 - `b`: navigate back to the previous entity
+- `v`: open the selected map's entry viewer
+- `s`: toggle runtime stats sampling
 - `/`: edit the active filter
 - `Esc`: leave filter mode
 - `j` / `Down`: move down
 - `k` / `Up`: move up
 - `r`: refresh immediately
+- `?`: show the help overlay
+
+## Runtime stats
+
+Runtime stats use the Linux `BPF_ENABLE_STATS` API and are off by default.
+
+- press `s` to enable per-program runtime accounting for the current TUI session
+- the first sample establishes a baseline; average runtime, events/sec, and CPU% appear after the next refresh
+- press `s` again to disable stats and drop the kernel stats file descriptor
+
+The detail pane for programs shows both the cumulative kernel counters and the derived per-interval metrics:
+
+- average runtime per invocation
+- events per second
+- CPU usage as a percentage of one CPU
+- cumulative run time, run count, and recursion misses
 
 ## Linux collector
 
@@ -46,13 +68,9 @@ Map key/value browsing is intentionally deferred. The current UI focuses on inve
 
 Attachments are modeled as navigable abstractions inferred from link types so the UI can expose cgroup and network-oriented views without shelling out to `bpftool`.
 
-## macOS development workflow
+## Development workflow
 
-The real collector is Linux-only. On macOS:
-
-- the workspace builds and tests
-- the TUI starts, but snapshot loading reports an unsupported-platform status
-- Linux build and runtime validation should happen in the provided container workflow
+Build, test, and runtime validation should happen in the provided Linux container workflow.
 
 Use the provided container-based commands:
 
@@ -62,18 +80,17 @@ make shell
 make test
 make run
 make fmt
+make clippy
 ```
 
-You can also open the repo in a devcontainer-compatible editor using `.devcontainer/devcontainer.json`.
+You can edit from macOS, but all meaningful `bpfui` commands should run through the Linux container. You can also open the repo in a devcontainer-compatible editor using `.devcontainer/devcontainer.json`.
 
 ## Local checks
 
 The expected validation flow for changes is:
 
 ```bash
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+make fmt
+make clippy
+make test
 ```
-
-On macOS, Linux-targeted `libbpf-sys` compilation still requires a Linux build environment or cross C toolchain, so final collector validation should be done inside the container.

@@ -44,4 +44,4 @@
 - [x] Add pure runtime stats derivation helpers
 - [x] Add a Linux runtime stats guard around `BPF_ENABLE_STATS`
 - [x] Add a TUI runtime stats toggle and program metrics view
-- [ ] Document Linux-only stats workflow and controls
+- [x] Document Linux-only stats workflow and controls
