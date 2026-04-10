@@ -3,8 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{
-    Attachment, AttachmentId, Btf, BtfId, EntityId, Link, LinkId, Map, MapId, Program, ProgramId,
-    Result,
+    Attachment, AttachmentId, Btf, BtfId, EntityId, Error, Link, LinkId, Map, MapId, Program,
+    ProgramId, Result,
 };
 
 /// A top-level collection displayed by the UI.

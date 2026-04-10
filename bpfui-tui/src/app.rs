@@ -101,6 +101,17 @@ impl App {
         self.ensure_valid_selection();
     }
 
+    /// Cycles focus backward through the main panes.
+    pub fn cycle_focus_backwards(&mut self) {
+        self.current_focus = match self.current_focus {
+            Focus::Collections => Focus::Related,
+            Focus::Items => Focus::Collections,
+            Focus::Related => Focus::Items,
+            Focus::Filter => Focus::Related,
+        };
+        self.ensure_valid_selection();
+    }
+
     /// Starts editing the filter prompt.
     pub fn focus_filter(&mut self) {
         self.current_focus = Focus::Filter;
@@ -757,5 +768,20 @@ mod tests {
         assert_eq!(app.selected_entity(), None);
         app.pop_filter_char();
         assert_eq!(app.selected_entity(), Some(EntityId::Program(ProgramId(1))));
+    }
+
+    #[test]
+    fn shift_tab_cycles_focus_backwards() {
+        let mut app = App::new(sample_snapshot(), Collection::Programs, String::new(), None);
+
+        app.cycle_focus_backwards();
+        assert_eq!(app.focus(), Focus::Collections);
+
+        app.cycle_focus_backwards();
+        assert_eq!(app.focus(), Focus::Related);
+
+        app.focus_filter();
+        app.cycle_focus_backwards();
+        assert_eq!(app.focus(), Focus::Related);
     }
 }

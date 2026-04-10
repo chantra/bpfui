@@ -158,6 +158,10 @@ fn handle_key(app: &mut App, code: KeyCode, modifiers: KeyModifiers) -> bool {
             app.cycle_focus();
             false
         }
+        KeyCode::BackTab => {
+            app.cycle_focus_backwards();
+            false
+        }
         KeyCode::Enter => {
             app.activate();
             false
