@@ -162,6 +162,28 @@ fn handle_key(app: &mut App, code: KeyCode, modifiers: KeyModifiers) -> bool {
         };
     }
 
+    if app.map_viewer_open() {
+        return match code {
+            KeyCode::Char('?') => {
+                app.toggle_help();
+                false
+            }
+            KeyCode::Char('v') | KeyCode::Esc | KeyCode::Char('q') => {
+                app.close_map_viewer();
+                false
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                app.next_map_entry();
+                false
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                app.previous_map_entry();
+                false
+            }
+            _ => false,
+        };
+    }
+
     match code {
         KeyCode::Char('q') => true,
         KeyCode::Char('?') => {
@@ -182,6 +204,10 @@ fn handle_key(app: &mut App, code: KeyCode, modifiers: KeyModifiers) -> bool {
         }
         KeyCode::Char('b') => {
             app.back();
+            false
+        }
+        KeyCode::Char('v') => {
+            app.open_map_viewer();
             false
         }
         KeyCode::Esc => {

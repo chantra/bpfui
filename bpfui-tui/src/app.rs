@@ -4,7 +4,10 @@
 
 use std::collections::BTreeMap;
 
-use bpfui_core::{Attachment, Btf, Collection, EntityId, Link, Map, Program, Snapshot};
+use bpfui_core::{
+    Attachment, Btf, Collection, EntityId, Link, Map, MapEntries, MapEntry, MapEntryValue, MapId,
+    Program, Snapshot,
+};
 use ratatui::{
     layout::Alignment,
     layout::{Constraint, Direction, Layout, Rect},
@@ -40,6 +43,18 @@ pub struct App {
     history: Vec<EntityId>,
     error_message: Option<String>,
     help_open: bool,
+    map_viewer: Option<MapViewer>,
+    map_entries_loader: fn(MapId, usize) -> bpfui_core::Result<MapEntries>,
+}
+
+#[derive(Clone, Debug)]
+struct MapViewer {
+    map_id: MapId,
+    title: String,
+    map_type: String,
+    entries: Vec<String>,
+    selected: usize,
+    truncated: bool,
 }
 
 impl App {
@@ -49,6 +64,22 @@ impl App {
         current_collection: Collection,
         filter: String,
         error_message: Option<String>,
+    ) -> Self {
+        Self::with_map_entries_loader(
+            snapshot,
+            current_collection,
+            filter,
+            error_message,
+            MapEntries::load,
+        )
+    }
+
+    fn with_map_entries_loader(
+        snapshot: Snapshot,
+        current_collection: Collection,
+        filter: String,
+        error_message: Option<String>,
+        map_entries_loader: fn(MapId, usize) -> bpfui_core::Result<MapEntries>,
     ) -> Self {
         let mut app = Self {
             snapshot,
@@ -64,6 +95,8 @@ impl App {
             history: Vec::new(),
             error_message,
             help_open: false,
+            map_viewer: None,
+            map_entries_loader,
         };
         app.ensure_valid_selection();
         app
@@ -96,6 +129,11 @@ impl App {
     /// Returns whether the help overlay is visible.
     pub fn help_open(&self) -> bool {
         self.help_open
+    }
+
+    /// Returns whether the map viewer overlay is visible.
+    pub fn map_viewer_open(&self) -> bool {
+        self.map_viewer.is_some()
     }
 
     /// Cycles focus forward through the main panes.
@@ -237,6 +275,51 @@ impl App {
         self.help_open = false;
     }
 
+    /// Opens a read-only viewer for the selected map if one is selected.
+    pub fn open_map_viewer(&mut self) {
+        let Some(EntityId::Map(map_id)) = self.selected_entity() else {
+            return;
+        };
+        let Some(map) = self.snapshot.map(map_id) else {
+            return;
+        };
+
+        match (self.map_entries_loader)(map_id, 128) {
+            Ok(entries) => {
+                self.map_viewer = Some(MapViewer {
+                    map_id,
+                    title: map.name.clone(),
+                    map_type: map.kind.0.clone(),
+                    entries: entries.entries.iter().map(format_map_entry).collect(),
+                    selected: 0,
+                    truncated: entries.truncated,
+                });
+            }
+            Err(error) => {
+                self.error_message = Some(error.to_string());
+            }
+        }
+    }
+
+    /// Closes the map viewer overlay.
+    pub fn close_map_viewer(&mut self) {
+        self.map_viewer = None;
+    }
+
+    /// Moves the map viewer selection down.
+    pub fn next_map_entry(&mut self) {
+        if let Some(viewer) = &mut self.map_viewer {
+            viewer.selected = wrap_next(viewer.selected, viewer.entries.len());
+        }
+    }
+
+    /// Moves the map viewer selection up.
+    pub fn previous_map_entry(&mut self) {
+        if let Some(viewer) = &mut self.map_viewer {
+            viewer.selected = wrap_previous(viewer.selected, viewer.entries.len());
+        }
+    }
+
     /// Replaces the current snapshot while attempting to preserve selection.
     pub fn refresh(&mut self, snapshot: Snapshot, error_message: Option<String>) {
         let selected = self.selected_entity();
@@ -264,6 +347,9 @@ impl App {
         self.render_header(frame, chunks[0]);
         self.render_body(frame, chunks[1]);
         self.render_footer(frame, chunks[2]);
+        if self.map_viewer.is_some() {
+            self.render_map_viewer(frame);
+        }
         if self.help_open {
             self.render_help(frame);
         }
@@ -385,7 +471,7 @@ impl App {
             lines.push(Line::from(format!("Status: {message}")));
         } else {
             lines.push(Line::from(
-                "Keys: ? help | Tab/Shift-Tab focus | Enter open | b back | / filter | r refresh | q quit",
+                "Keys: ? help | Tab/Shift-Tab focus | Enter open | v map viewer | b back | / filter | r refresh | q quit",
             ));
         }
         frame.render_widget(
@@ -405,6 +491,7 @@ impl App {
             Line::from("  k / Up: move up"),
             Line::from("  Enter: activate selection"),
             Line::from("  b: back to previous entity"),
+            Line::from("  v: open map entry viewer for selected map"),
             Line::from(""),
             Line::from("Filtering"),
             Line::from("  /: focus filter"),
@@ -423,6 +510,60 @@ impl App {
                 .alignment(Alignment::Left)
                 .wrap(Wrap { trim: false }),
             area,
+        );
+    }
+
+    fn render_map_viewer(&self, frame: &mut Frame<'_>) {
+        let Some(viewer) = &self.map_viewer else {
+            return;
+        };
+
+        let area = centered_rect(85, 70, frame.area());
+        let items: Vec<_> = viewer
+            .entries
+            .iter()
+            .map(|entry| ListItem::new(entry.clone()))
+            .collect();
+        let title = if viewer.truncated {
+            format!(
+                "Map Entries | {} [{}] #{} | showing first {}",
+                viewer.title,
+                viewer.map_type,
+                viewer.map_id.0,
+                viewer.entries.len()
+            )
+        } else {
+            format!(
+                "Map Entries | {} [{}] #{} | {} entries",
+                viewer.title,
+                viewer.map_type,
+                viewer.map_id.0,
+                viewer.entries.len()
+            )
+        };
+        let mut state = ListState::default().with_selected(Some(viewer.selected));
+
+        frame.render_widget(Clear, area);
+        frame.render_stateful_widget(
+            List::new(items)
+                .block(
+                    Block::default()
+                        .borders(Borders::ALL)
+                        .title(title)
+                        .title_style(
+                            Style::default()
+                                .fg(Color::Yellow)
+                                .add_modifier(Modifier::BOLD),
+                        ),
+                )
+                .highlight_style(
+                    Style::default()
+                        .fg(Color::Black)
+                        .bg(Color::Yellow)
+                        .add_modifier(Modifier::BOLD),
+                ),
+            area,
+            &mut state,
         );
     }
 
@@ -645,6 +786,71 @@ fn badge_style(color: Color) -> Style {
     Style::default().fg(color).add_modifier(Modifier::BOLD)
 }
 
+fn format_map_entry(entry: &MapEntry) -> String {
+    format!(
+        "{} => {}",
+        format_bytes(&entry.key),
+        format_map_value(&entry.value)
+    )
+}
+
+fn format_map_value(value: &MapEntryValue) -> String {
+    match value {
+        MapEntryValue::Bytes(bytes) => format_bytes(bytes),
+        MapEntryValue::PerCpu(values) => values
+            .iter()
+            .enumerate()
+            .map(|(index, value)| format!("cpu{index}={}", format_bytes(value)))
+            .collect::<Vec<_>>()
+            .join(" | "),
+    }
+}
+
+fn format_bytes(bytes: &[u8]) -> String {
+    let hex = bytes
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+
+    let mut parts = vec![hex];
+
+    if let Some(number) = best_effort_u64(bytes) {
+        parts.push(format!("u64={number}"));
+    }
+
+    if let Some(text) = best_effort_ascii(bytes) {
+        parts.push(format!("ascii=\"{text}\""));
+    }
+
+    parts.join(" | ")
+}
+
+fn best_effort_u64(bytes: &[u8]) -> Option<u64> {
+    if bytes.is_empty() || bytes.len() > 8 {
+        return None;
+    }
+
+    let mut padded = [0_u8; 8];
+    padded[..bytes.len()].copy_from_slice(bytes);
+    Some(u64::from_le_bytes(padded))
+}
+
+fn best_effort_ascii(bytes: &[u8]) -> Option<String> {
+    if bytes.is_empty() || bytes.len() > 32 {
+        return None;
+    }
+
+    if bytes
+        .iter()
+        .all(|byte| byte.is_ascii_graphic() || *byte == b' ')
+    {
+        Some(String::from_utf8_lossy(bytes).into_owned())
+    } else {
+        None
+    }
+}
+
 fn wrap_next(index: usize, len: usize) -> usize {
     if len == 0 {
         0
@@ -821,7 +1027,7 @@ fn attachment_detail_lines(attachment: &Attachment) -> Vec<Line<'static>> {
 mod tests {
     use bpfui_core::{
         Attachment, AttachmentId, AttachmentKind, BpfType, Collection, EntityId, Link, LinkId, Map,
-        MapId, Program, ProgramId, Snapshot,
+        MapEntries, MapEntry, MapEntryValue, MapId, Program, ProgramId, Snapshot,
     };
 
     use super::{App, Focus};
@@ -930,6 +1136,20 @@ mod tests {
         assert!(!app.help_open());
     }
 
+    fn fake_map_entries_loader(_map_id: MapId, _limit: usize) -> bpfui_core::Result<MapEntries> {
+        Ok(MapEntries {
+            map_id: MapId(2),
+            map_type: BpfType("hash".into()),
+            key_size: 4,
+            value_size: 4,
+            entries: vec![MapEntry {
+                key: vec![1, 0, 0, 0],
+                value: MapEntryValue::Bytes(vec![42, 0, 0, 0]),
+            }],
+            truncated: false,
+        })
+    }
+
     #[test]
     fn focused_panel_title_is_marked_active() {
         assert_eq!(super::focus_title("Items", true), "Items [active]");
@@ -970,5 +1190,33 @@ mod tests {
             "anonymous (2048 bytes)"
         );
         assert_eq!(super::btf_display_name(&kernel), "vmlinux");
+    }
+
+    #[test]
+    fn map_viewer_opens_for_selected_map() {
+        let mut app = App::with_map_entries_loader(
+            sample_snapshot(),
+            Collection::Maps,
+            String::new(),
+            None,
+            fake_map_entries_loader,
+        );
+
+        app.open_map_viewer();
+
+        assert!(app.map_viewer_open());
+    }
+
+    #[test]
+    fn map_entry_formatting_adds_numeric_hint() {
+        let entry = MapEntry {
+            key: vec![1, 0, 0, 0],
+            value: MapEntryValue::Bytes(vec![42, 0, 0, 0]),
+        };
+
+        assert_eq!(
+            super::format_map_entry(&entry),
+            "01 00 00 00 | u64=1 => 2a 00 00 00 | u64=42"
+        );
     }
 }
