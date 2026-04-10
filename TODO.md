@@ -29,3 +29,10 @@
 ## Documentation
 
 - [x] Expand `README.md` with usage and architecture notes
+
+## Map Content And Pin Paths
+
+- [x] Add a core read-only map entry loading API
+- [ ] Add a TUI map entry viewer
+- [ ] Add best-effort pin path discovery for pinned BPF objects
+- [ ] Surface pin paths in the TUI when available
