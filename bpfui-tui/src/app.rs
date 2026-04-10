@@ -9,7 +9,7 @@ use ratatui::{
     layout::Alignment,
     layout::{Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
-    text::{Line, Text},
+    text::{Line, Span, Text},
     widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph, Wrap},
     Frame,
 };
@@ -357,7 +357,14 @@ impl App {
         let items: Vec<_> = self
             .related_entities()
             .into_iter()
-            .map(|item| ListItem::new(self.describe_entity(item)))
+            .map(|item| {
+                let (badge, badge_style) = entity_badge(item);
+                ListItem::new(Line::from(vec![
+                    Span::styled(format!("{badge:>6}"), badge_style),
+                    Span::raw(" "),
+                    Span::raw(self.describe_entity(item)),
+                ]))
+            })
             .collect();
         let mut state = ListState::default().with_selected(Some(self.related_index));
         frame.render_stateful_widget(
@@ -622,6 +629,20 @@ fn focus_title(title: &str, focused: bool) -> String {
     } else {
         title.to_string()
     }
+}
+
+fn entity_badge(entity: EntityId) -> (&'static str, Style) {
+    match entity {
+        EntityId::Program(_) => ("PROG", badge_style(Color::Green)),
+        EntityId::Map(_) => ("MAP", badge_style(Color::Yellow)),
+        EntityId::Link(_) => ("LINK", badge_style(Color::Blue)),
+        EntityId::Btf(_) => ("BTF", badge_style(Color::Magenta)),
+        EntityId::Attachment(_) => ("ATTACH", badge_style(Color::Cyan)),
+    }
+}
+
+fn badge_style(color: Color) -> Style {
+    Style::default().fg(color).add_modifier(Modifier::BOLD)
 }
 
 fn wrap_next(index: usize, len: usize) -> usize {
@@ -902,5 +923,15 @@ mod tests {
     fn focused_panel_title_is_marked_active() {
         assert_eq!(super::focus_title("Items", true), "Items [active]");
         assert_eq!(super::focus_title("Items", false), "Items");
+    }
+
+    #[test]
+    fn related_entity_badges_match_entity_types() {
+        assert_eq!(
+            super::entity_badge(EntityId::Program(ProgramId(1))).0,
+            "PROG"
+        );
+        assert_eq!(super::entity_badge(EntityId::Map(MapId(2))).0, "MAP");
+        assert_eq!(super::entity_badge(EntityId::Link(LinkId(3))).0, "LINK");
     }
 }
