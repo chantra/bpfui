@@ -36,3 +36,12 @@
 - [x] Add a TUI map entry viewer
 - [x] Add best-effort pin path discovery for pinned BPF objects
 - [x] Surface pin paths in the TUI when available
+
+## Program Stats
+
+- [x] Make the workspace explicitly Linux-only
+- [ ] Add cumulative runtime fields to the program model
+- [ ] Add pure runtime stats derivation helpers
+- [ ] Add a Linux runtime stats guard around `BPF_ENABLE_STATS`
+- [ ] Add a TUI runtime stats toggle and program metrics view
+- [ ] Document Linux-only stats workflow and controls
