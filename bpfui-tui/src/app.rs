@@ -2,11 +2,12 @@
 
 //! Application state and rendering for the `bpfui` terminal UI.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, time::Instant};
 
 use bpfui_core::{
-    Attachment, Btf, Collection, EntityId, Link, Map, MapEntries, MapEntry, MapEntryValue, MapId,
-    Program, Snapshot,
+    derive_program_metrics, snapshot_program_runtime_stats, Attachment, Btf, Collection, EntityId,
+    Link, Map, MapEntries, MapEntry, MapEntryValue, MapId, Program, ProgramId, ProgramMetrics,
+    ProgramRuntimeStats, RuntimeStatsGuard, Snapshot,
 };
 use ratatui::{
     layout::Alignment,
@@ -31,7 +32,7 @@ pub enum Focus {
 }
 
 /// Application state for the ratatui explorer.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct App {
     snapshot: Snapshot,
     current_collection: Collection,
@@ -44,7 +45,13 @@ pub struct App {
     error_message: Option<String>,
     help_open: bool,
     map_viewer: Option<MapViewer>,
+    stats_enabled: bool,
+    runtime_stats_guard: Option<RuntimeStatsGuard>,
+    previous_program_stats: BTreeMap<ProgramId, ProgramRuntimeStats>,
+    previous_stats_at: Option<Instant>,
+    program_metrics: BTreeMap<ProgramId, ProgramMetrics>,
     map_entries_loader: fn(MapId, usize) -> bpfui_core::Result<MapEntries>,
+    runtime_stats_enabler: fn() -> bpfui_core::Result<RuntimeStatsGuard>,
 }
 
 #[derive(Clone, Debug)]
@@ -71,6 +78,7 @@ impl App {
             filter,
             error_message,
             MapEntries::load,
+            RuntimeStatsGuard::enable,
         )
     }
 
@@ -80,6 +88,7 @@ impl App {
         filter: String,
         error_message: Option<String>,
         map_entries_loader: fn(MapId, usize) -> bpfui_core::Result<MapEntries>,
+        runtime_stats_enabler: fn() -> bpfui_core::Result<RuntimeStatsGuard>,
     ) -> Self {
         let mut app = Self {
             snapshot,
@@ -96,7 +105,13 @@ impl App {
             error_message,
             help_open: false,
             map_viewer: None,
+            stats_enabled: false,
+            runtime_stats_guard: None,
+            previous_program_stats: BTreeMap::new(),
+            previous_stats_at: None,
+            program_metrics: BTreeMap::new(),
             map_entries_loader,
+            runtime_stats_enabler,
         };
         app.ensure_valid_selection();
         app
@@ -134,6 +149,12 @@ impl App {
     /// Returns whether the map viewer overlay is visible.
     pub fn map_viewer_open(&self) -> bool {
         self.map_viewer.is_some()
+    }
+
+    /// Returns whether runtime stats sampling is enabled.
+    #[cfg(test)]
+    pub fn stats_enabled(&self) -> bool {
+        self.stats_enabled
     }
 
     /// Cycles focus forward through the main panes.
@@ -322,6 +343,38 @@ impl App {
 
     /// Replaces the current snapshot while attempting to preserve selection.
     pub fn refresh(&mut self, snapshot: Snapshot, error_message: Option<String>) {
+        self.refresh_at(snapshot, error_message, Instant::now());
+    }
+
+    /// Toggles runtime stats collection for the session.
+    pub fn toggle_runtime_stats(&mut self) {
+        if self.stats_enabled {
+            self.disable_runtime_stats();
+            return;
+        }
+
+        match (self.runtime_stats_enabler)() {
+            Ok(guard) => self.enable_runtime_stats_at(guard, Instant::now()),
+            Err(error) => {
+                self.error_message = Some(error.to_string());
+            }
+        }
+    }
+
+    fn refresh_at(&mut self, snapshot: Snapshot, error_message: Option<String>, now: Instant) {
+        if self.stats_enabled {
+            let current_program_stats = snapshot_program_runtime_stats(&snapshot);
+            if let Some(previous_stats_at) = self.previous_stats_at {
+                self.program_metrics = derive_program_metrics(
+                    &self.previous_program_stats,
+                    &current_program_stats,
+                    now.saturating_duration_since(previous_stats_at),
+                );
+            }
+            self.previous_program_stats = current_program_stats;
+            self.previous_stats_at = Some(now);
+        }
+
         let selected = self.selected_entity();
         self.snapshot = snapshot;
         self.error_message = error_message;
@@ -331,6 +384,23 @@ impl App {
                 self.select_entity(selected);
             }
         }
+    }
+
+    fn enable_runtime_stats_at(&mut self, guard: RuntimeStatsGuard, now: Instant) {
+        self.stats_enabled = true;
+        self.runtime_stats_guard = Some(guard);
+        self.previous_program_stats = snapshot_program_runtime_stats(&self.snapshot);
+        self.previous_stats_at = Some(now);
+        self.program_metrics.clear();
+        self.error_message = None;
+    }
+
+    fn disable_runtime_stats(&mut self) {
+        self.stats_enabled = false;
+        self.runtime_stats_guard = None;
+        self.previous_program_stats.clear();
+        self.previous_stats_at = None;
+        self.program_metrics.clear();
     }
 
     /// Renders the full terminal UI for the current frame.
@@ -464,14 +534,16 @@ impl App {
 
     fn render_footer(&self, frame: &mut Frame<'_>, area: Rect) {
         let mut lines = vec![Line::from(format!(
-            "Focus: {:?} | Filter: {}",
-            self.current_focus, self.filter
+            "Focus: {:?} | Filter: {} | Stats: {}",
+            self.current_focus,
+            self.filter,
+            if self.stats_enabled { "on" } else { "off" }
         ))];
         if let Some(message) = &self.error_message {
             lines.push(Line::from(format!("Status: {message}")));
         } else {
             lines.push(Line::from(
-                "Keys: ? help | Tab/Shift-Tab focus | Enter open | v map viewer | b back | / filter | r refresh | q quit",
+                "Keys: ? help | Tab/Shift-Tab focus | Enter open | v map viewer | s stats | b back | / filter | r refresh | q quit",
             ));
         }
         frame.render_widget(
@@ -483,25 +555,7 @@ impl App {
 
     fn render_help(&self, frame: &mut Frame<'_>) {
         let area = centered_rect(70, 70, frame.area());
-        let lines = vec![
-            Line::from("Navigation"),
-            Line::from("  Tab: next panel"),
-            Line::from("  Shift-Tab: previous panel"),
-            Line::from("  j / Down: move down"),
-            Line::from("  k / Up: move up"),
-            Line::from("  Enter: activate selection"),
-            Line::from("  b: back to previous entity"),
-            Line::from("  v: open map entry viewer for selected map"),
-            Line::from(""),
-            Line::from("Filtering"),
-            Line::from("  /: focus filter"),
-            Line::from("  Esc: leave filter or close help"),
-            Line::from(""),
-            Line::from("General"),
-            Line::from("  r: refresh snapshot"),
-            Line::from("  ?: toggle help"),
-            Line::from("  q: quit"),
-        ];
+        let lines = help_lines();
 
         frame.render_widget(Clear, area);
         frame.render_widget(
@@ -671,7 +725,9 @@ impl App {
             EntityId::Program(id) => self
                 .snapshot
                 .program(id)
-                .map(program_detail_lines)
+                .map(|program| {
+                    program_detail_lines(program, self.program_metrics.get(&id), self.stats_enabled)
+                })
                 .unwrap_or_else(|| vec![Line::from("Program not found")]),
             EntityId::Map(id) => self
                 .snapshot
@@ -888,6 +944,29 @@ fn centered_rect(horizontal_percent: u16, vertical_percent: u16, area: Rect) -> 
         .split(vertical[1])[1]
 }
 
+fn help_lines() -> Vec<Line<'static>> {
+    vec![
+        Line::from("Navigation"),
+        Line::from("  Tab: next panel"),
+        Line::from("  Shift-Tab: previous panel"),
+        Line::from("  j / Down: move down"),
+        Line::from("  k / Up: move up"),
+        Line::from("  Enter: activate selection"),
+        Line::from("  b: back to previous entity"),
+        Line::from("  v: open map entry viewer for selected map"),
+        Line::from("  s: toggle runtime stats sampling"),
+        Line::from(""),
+        Line::from("Filtering"),
+        Line::from("  /: focus filter"),
+        Line::from("  Esc: leave filter or close help"),
+        Line::from(""),
+        Line::from("General"),
+        Line::from("  r: refresh snapshot"),
+        Line::from("  ?: toggle help"),
+        Line::from("  q: quit"),
+    ]
+}
+
 fn program_label(program: &Program) -> String {
     format!(
         "{} [{}] #{}{}",
@@ -950,8 +1029,12 @@ fn pinned_suffix(pin_path: Option<&str>) -> &'static str {
     }
 }
 
-fn program_detail_lines(program: &Program) -> Vec<Line<'static>> {
-    vec![
+fn program_detail_lines(
+    program: &Program,
+    metrics: Option<&ProgramMetrics>,
+    stats_enabled: bool,
+) -> Vec<Line<'static>> {
+    let mut lines = vec![
         Line::from(format!("Program: {}", program.name)),
         Line::from(format!("ID: {}", program.id.0)),
         Line::from(format!("Type: {}", program.kind)),
@@ -973,7 +1056,52 @@ fn program_detail_lines(program: &Program) -> Vec<Line<'static>> {
         Line::from(format!("Maps: {}", program.map_ids.len())),
         Line::from(format!("Links: {}", program.link_ids.len())),
         Line::from(format!("Attachments: {}", program.attachment_ids.len())),
-    ]
+    ];
+
+    if let Some(runtime_stats) = program.runtime_stats {
+        lines.push(Line::from(format!(
+            "Run time total: {} ns",
+            runtime_stats.run_time_ns
+        )));
+        lines.push(Line::from(format!(
+            "Run count total: {}",
+            runtime_stats.run_cnt
+        )));
+        lines.push(Line::from(format!(
+            "Recursion misses total: {}",
+            runtime_stats.recursion_misses
+        )));
+    }
+
+    if stats_enabled {
+        match metrics {
+            Some(metrics) => {
+                lines.push(Line::from(format!(
+                    "Average runtime: {}",
+                    metrics
+                        .average_runtime_ns
+                        .map(|value| format!("{value} ns"))
+                        .unwrap_or_else(|| "-".into())
+                )));
+                lines.push(Line::from(format!(
+                    "Events/sec: {:.2}",
+                    metrics.events_per_sec
+                )));
+                lines.push(Line::from(format!("CPU: {:.2}%", metrics.cpu_pct)));
+            }
+            None => {
+                lines.push(Line::from("Average runtime: collecting..."));
+                lines.push(Line::from("Events/sec: collecting..."));
+                lines.push(Line::from("CPU: collecting..."));
+            }
+        }
+    } else {
+        lines.push(Line::from("Average runtime: disabled"));
+        lines.push(Line::from("Events/sec: disabled"));
+        lines.push(Line::from("CPU: disabled"));
+    }
+
+    lines
 }
 
 fn map_detail_lines(map: &Map) -> Vec<Line<'static>> {
@@ -1062,9 +1190,12 @@ fn attachment_detail_lines(attachment: &Attachment) -> Vec<Line<'static>> {
 
 #[cfg(test)]
 mod tests {
+    use std::os::fd::FromRawFd;
+
     use bpfui_core::{
         Attachment, AttachmentId, AttachmentKind, BpfType, Collection, EntityId, Link, LinkId, Map,
-        MapEntries, MapEntry, MapEntryValue, MapId, Program, ProgramId, Snapshot,
+        MapEntries, MapEntry, MapEntryValue, MapId, Program, ProgramId, ProgramRuntimeStats,
+        RuntimeStatsGuard, Snapshot,
     };
 
     use super::{App, Focus};
@@ -1080,7 +1211,11 @@ mod tests {
                 owner_uid: Some(0),
                 btf_id: None,
                 pin_path: None,
-                runtime_stats: None,
+                runtime_stats: Some(ProgramRuntimeStats {
+                    run_time_ns: 1_000,
+                    run_cnt: 10,
+                    recursion_misses: 0,
+                }),
                 map_ids: vec![MapId(2)],
                 link_ids: vec![LinkId(3)],
                 attachment_ids: vec![AttachmentId(4)],
@@ -1191,6 +1326,18 @@ mod tests {
         })
     }
 
+    fn fake_runtime_stats_enabler() -> bpfui_core::Result<RuntimeStatsGuard> {
+        let fd = unsafe { libc::dup(libc::STDERR_FILENO) };
+        assert!(fd >= 0);
+        // SAFETY: `dup` returns a fresh owned file descriptor on success.
+        let fd = unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) };
+        Ok(RuntimeStatsGuard::from_owned_fd(fd))
+    }
+
+    fn failing_runtime_stats_enabler() -> bpfui_core::Result<RuntimeStatsGuard> {
+        Err(bpfui_core::Error::Query("stats toggle failed".into()))
+    }
+
     #[test]
     fn focused_panel_title_is_marked_active() {
         assert_eq!(super::focus_title("Items", true), "Items [active]");
@@ -1241,6 +1388,7 @@ mod tests {
             String::new(),
             None,
             fake_map_entries_loader,
+            fake_runtime_stats_enabler,
         );
 
         app.open_map_viewer();
@@ -1277,5 +1425,148 @@ mod tests {
         };
 
         assert_eq!(super::map_label(&map), "stats [array] #2 [pinned]");
+    }
+
+    #[test]
+    fn enabling_stats_creates_a_baseline_before_metrics_exist() {
+        let mut app = App::with_map_entries_loader(
+            sample_snapshot(),
+            Collection::Programs,
+            String::new(),
+            None,
+            fake_map_entries_loader,
+            fake_runtime_stats_enabler,
+        );
+
+        app.toggle_runtime_stats();
+
+        assert!(app.stats_enabled());
+        assert!(app.program_metrics.is_empty());
+        assert!(app.previous_program_stats.contains_key(&ProgramId(1)));
+    }
+
+    #[test]
+    fn refresh_after_enabling_stats_derives_program_metrics() {
+        let mut app = App::with_map_entries_loader(
+            sample_snapshot(),
+            Collection::Programs,
+            String::new(),
+            None,
+            fake_map_entries_loader,
+            fake_runtime_stats_enabler,
+        );
+        app.toggle_runtime_stats();
+
+        let refreshed = Snapshot::from_parts(
+            vec![Program {
+                id: ProgramId(1),
+                name: "xdp_ingress".into(),
+                kind: BpfType("xdp".into()),
+                attach_type: Some("xdp".into()),
+                tag: None,
+                owner_uid: Some(0),
+                btf_id: None,
+                pin_path: None,
+                runtime_stats: Some(ProgramRuntimeStats {
+                    run_time_ns: 5_000,
+                    run_cnt: 18,
+                    recursion_misses: 1,
+                }),
+                map_ids: vec![MapId(2)],
+                link_ids: vec![LinkId(3)],
+                attachment_ids: vec![AttachmentId(4)],
+            }],
+            vec![Map {
+                id: MapId(2),
+                name: "stats".into(),
+                kind: BpfType("array".into()),
+                key_size: 4,
+                value_size: 8,
+                max_entries: 128,
+                flags: 0,
+                btf_id: None,
+                pin_path: None,
+                program_ids: vec![],
+            }],
+            vec![Link {
+                id: LinkId(3),
+                kind: BpfType("xdp".into()),
+                program_id: Some(ProgramId(1)),
+                target: Some("ifindex=2".into()),
+                attachment_id: Some(AttachmentId(4)),
+                pin_path: None,
+            }],
+            vec![],
+            vec![Attachment {
+                id: AttachmentId(4),
+                kind: AttachmentKind::Network,
+                name: "eth0 ingress".into(),
+                target: Some("ifindex=2".into()),
+                program_id: Some(ProgramId(1)),
+                link_id: Some(LinkId(3)),
+            }],
+        );
+
+        app.refresh_at(
+            refreshed,
+            None,
+            app.previous_stats_at.unwrap() + std::time::Duration::from_secs(2),
+        );
+
+        let metrics = app.program_metrics.get(&ProgramId(1)).unwrap();
+        assert_eq!(metrics.average_runtime_ns, Some(500));
+        assert_eq!(metrics.events_per_sec, 4.0);
+        assert!((metrics.cpu_pct - 0.0002).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn disabling_stats_clears_sampling_state() {
+        let mut app = App::with_map_entries_loader(
+            sample_snapshot(),
+            Collection::Programs,
+            String::new(),
+            None,
+            fake_map_entries_loader,
+            fake_runtime_stats_enabler,
+        );
+        app.toggle_runtime_stats();
+        app.toggle_runtime_stats();
+
+        assert!(!app.stats_enabled());
+        assert!(app.program_metrics.is_empty());
+        assert!(app.previous_program_stats.is_empty());
+        assert!(app.previous_stats_at.is_none());
+    }
+
+    #[test]
+    fn failed_stats_enable_leaves_sampling_disabled() {
+        let mut app = App::with_map_entries_loader(
+            sample_snapshot(),
+            Collection::Programs,
+            String::new(),
+            None,
+            fake_map_entries_loader,
+            failing_runtime_stats_enabler,
+        );
+
+        app.toggle_runtime_stats();
+
+        assert!(!app.stats_enabled());
+        assert_eq!(
+            app.error_message.as_deref(),
+            Some("failed to query BPF inventory: stats toggle failed")
+        );
+    }
+
+    #[test]
+    fn help_text_mentions_runtime_stats_shortcut() {
+        let help_lines = super::help_lines();
+        let help_text = help_lines
+            .iter()
+            .map(|line| line.to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        assert!(help_text.contains("s: toggle runtime stats sampling"));
     }
 }

@@ -69,8 +69,11 @@ impl RuntimeStatsGuard {
         Ok(Self { fd })
     }
 
-    #[cfg(test)]
-    fn from_owned_fd(fd: OwnedFd) -> Self {
+    /// Builds a guard from an already-owned file descriptor.
+    ///
+    /// This is primarily intended for tests and advanced callers that already
+    /// manage the lifetime of a `BPF_ENABLE_STATS` descriptor.
+    pub fn from_owned_fd(fd: OwnedFd) -> Self {
         Self { fd }
     }
 

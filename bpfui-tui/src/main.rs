@@ -213,6 +213,10 @@ fn handle_key(app: &mut App, code: KeyCode, modifiers: KeyModifiers) -> bool {
             app.open_map_viewer();
             false
         }
+        KeyCode::Char('s') => {
+            app.toggle_runtime_stats();
+            false
+        }
         KeyCode::Esc => {
             app.leave_filter();
             false
