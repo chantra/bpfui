@@ -13,7 +13,12 @@ mod model;
 mod snapshot;
 mod stats;
 
-pub use btf::{parse_btf_summary, BtfKind, BtfSummary, BtfTypeSummary};
+pub use btf::{
+    parse_btf_summary, parse_btf_types, render_btf_c_declarations, summarize_types, BtfArray,
+    BtfComposite, BtfDatasec, BtfDatasecVar, BtfDeclTag, BtfEnum, BtfEnum64, BtfEnum64Member,
+    BtfEnumMember, BtfFloat, BtfFunc, BtfFuncProto, BtfFwd, BtfInt, BtfKind, BtfMember, BtfParam,
+    BtfRenderRoot, BtfSummary, BtfType, BtfTypeData, BtfTypeIdRef, BtfTypeSummary, BtfVar,
+};
 pub use error::{Error, Result};
 pub use map_entries::{MapEntries, MapEntry, MapEntryValue};
 pub use model::{

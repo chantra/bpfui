@@ -10,8 +10,9 @@ use libbpf_rs::{
 };
 
 use crate::{
-    parse_btf_summary, Attachment, AttachmentId, AttachmentKind, BpfType, Btf, BtfId, BtfOwnerKind,
-    Link, LinkId, Map, MapId, Program, ProgramId, ProgramRuntimeStats, Snapshot,
+    parse_btf_summary, parse_btf_types, Attachment, AttachmentId, AttachmentKind, BpfType, Btf,
+    BtfId, BtfOwnerKind, Link, LinkId, Map, MapId, Program, ProgramId, ProgramRuntimeStats,
+    Snapshot,
 };
 
 /// Loads a fully resolved snapshot from the running Linux system.
@@ -105,6 +106,11 @@ fn btf_from_info(info: libbpf_rs::query::BtfInfo) -> Btf {
         .to_string_lossy()
         .trim_end_matches('\0')
         .to_owned();
+    let parsed_types = parse_btf_types(&info.btf).ok();
+    let summary = parsed_types
+        .as_ref()
+        .and_then(|types| crate::summarize_types(types).ok())
+        .or_else(|| parse_btf_summary(&info.btf).ok());
 
     Btf {
         id: BtfId(info.id),
@@ -117,7 +123,8 @@ fn btf_from_info(info: libbpf_rs::query::BtfInfo) -> Btf {
             BtfOwnerKind::Unreferenced
         },
         owner_label: None,
-        summary: parse_btf_summary(&info.btf).ok(),
+        summary,
+        parsed_types,
         program_ids: Vec::new(),
         map_ids: Vec::new(),
     }

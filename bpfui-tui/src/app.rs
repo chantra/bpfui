@@ -1596,6 +1596,7 @@ mod tests {
             owner_kind: bpfui_core::BtfOwnerKind::Unreferenced,
             owner_label: None,
             summary: None,
+            parsed_types: None,
             program_ids: vec![],
             map_ids: vec![],
         };
@@ -1607,6 +1608,7 @@ mod tests {
             owner_kind: bpfui_core::BtfOwnerKind::Kernel,
             owner_label: Some("vmlinux".into()),
             summary: None,
+            parsed_types: None,
             program_ids: vec![],
             map_ids: vec![],
         };
@@ -1628,6 +1630,7 @@ mod tests {
             owner_kind: bpfui_core::BtfOwnerKind::Program,
             owner_label: Some("xdp_ingress [prog]".into()),
             summary: Some(sample_btf_summary()),
+            parsed_types: None,
             program_ids: vec![ProgramId(1)],
             map_ids: vec![],
         };
@@ -1674,6 +1677,7 @@ mod tests {
                 ],
                 top_level_items: vec![],
             }),
+            parsed_types: None,
             program_ids: vec![],
             map_ids: vec![MapId(2)],
         };
@@ -1707,6 +1711,7 @@ mod tests {
                 owner_kind: bpfui_core::BtfOwnerKind::Program,
                 owner_label: Some("xdp_ingress [prog]".into()),
                 summary: Some(sample_btf_summary()),
+                parsed_types: None,
                 program_ids: vec![ProgramId(1)],
                 map_ids: vec![],
             }],

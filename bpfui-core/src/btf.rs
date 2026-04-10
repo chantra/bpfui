@@ -1,8 +1,8 @@
-//! Native parsing and summarization for raw BTF blobs.
+//! Native parsing, summarization, and rendering for raw BTF blobs.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use crate::{Error, Result};
+use crate::{Btf, Error, Result};
 
 const BTF_MAGIC: u16 = 0xeb9f;
 const BTF_MIN_HEADER_LEN: usize = 24;
@@ -31,6 +31,62 @@ pub struct BtfTypeSummary {
     pub name: Option<String>,
     /// One-line compact display string.
     pub display: String,
+}
+
+/// A fully parsed BTF type record.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BtfType {
+    /// Numeric type id.
+    pub id: u32,
+    /// Parsed BTF kind.
+    pub kind: BtfKind,
+    /// Type name if present.
+    pub name: Option<String>,
+    /// Typed payload for the record.
+    pub data: BtfTypeData,
+}
+
+/// Typed BTF payloads.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum BtfTypeData {
+    /// Integer type definition.
+    Int(BtfInt),
+    /// Pointer target.
+    Ptr(BtfTypeIdRef),
+    /// Array description.
+    Array(BtfArray),
+    /// Struct definition.
+    Struct(BtfComposite),
+    /// Union definition.
+    Union(BtfComposite),
+    /// Enum definition.
+    Enum(BtfEnum),
+    /// 64-bit enum definition.
+    Enum64(BtfEnum64),
+    /// Forward declaration.
+    Fwd(BtfFwd),
+    /// Typedef alias.
+    Typedef(BtfTypeIdRef),
+    /// Volatile qualifier.
+    Volatile(BtfTypeIdRef),
+    /// Const qualifier.
+    Const(BtfTypeIdRef),
+    /// Restrict qualifier.
+    Restrict(BtfTypeIdRef),
+    /// Function declaration.
+    Func(BtfFunc),
+    /// Function prototype.
+    FuncProto(BtfFuncProto),
+    /// Variable definition.
+    Var(BtfVar),
+    /// Data section definition.
+    Datasec(BtfDatasec),
+    /// Float definition.
+    Float(BtfFloat),
+    /// Declaration tag.
+    DeclTag(BtfDeclTag),
+    /// Type tag.
+    TypeTag(BtfTypeIdRef),
 }
 
 /// BTF kinds summarized by the parser.
@@ -133,8 +189,768 @@ impl std::fmt::Display for BtfKind {
     }
 }
 
+/// Integer type description.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BtfInt {
+    /// Byte size of the integer.
+    pub size: u32,
+    /// Bit offset in the original declaration.
+    pub bits_offset: u8,
+    /// Number of bits used by the integer.
+    pub nr_bits: u8,
+    /// Raw BTF integer encoding.
+    pub encoding: u8,
+}
+
+/// Reference to another BTF type id.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BtfTypeIdRef {
+    /// Referenced type id.
+    pub type_id: u32,
+}
+
+/// Array description.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BtfArray {
+    /// Element type id.
+    pub type_id: u32,
+    /// Index type id.
+    pub index_type_id: u32,
+    /// Number of array elements.
+    pub nr_elems: u32,
+}
+
+/// Struct or union member.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BtfMember {
+    /// Member name when present.
+    pub name: Option<String>,
+    /// Member type id.
+    pub type_id: u32,
+    /// Bit offset of the member.
+    pub bits_offset: u32,
+}
+
+/// Struct or union description.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BtfComposite {
+    /// Size in bytes.
+    pub size: u32,
+    /// Members in declaration order.
+    pub members: Vec<BtfMember>,
+}
+
+/// Enum member.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BtfEnumMember {
+    /// Member name.
+    pub name: String,
+    /// Signed value.
+    pub value: i32,
+}
+
+/// Enum description.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BtfEnum {
+    /// Byte size of the enum storage.
+    pub size: u32,
+    /// Enum members.
+    pub members: Vec<BtfEnumMember>,
+}
+
+/// 64-bit enum member.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BtfEnum64Member {
+    /// Member name.
+    pub name: String,
+    /// 64-bit value.
+    pub value: u64,
+}
+
+/// 64-bit enum description.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BtfEnum64 {
+    /// Byte size of the enum storage.
+    pub size: u32,
+    /// Enum members.
+    pub members: Vec<BtfEnum64Member>,
+}
+
+/// Forward declaration description.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BtfFwd {
+    /// Raw forward kind flag.
+    pub fwd_kind: u32,
+}
+
+/// Function description.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BtfFunc {
+    /// Function prototype type id.
+    pub proto_type_id: u32,
+    /// Raw linkage value.
+    pub linkage: u32,
+}
+
+/// Function parameter description.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BtfParam {
+    /// Parameter name when present.
+    pub name: Option<String>,
+    /// Parameter type id.
+    pub type_id: u32,
+}
+
+/// Function prototype description.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BtfFuncProto {
+    /// Return type id.
+    pub ret_type_id: u32,
+    /// Function parameters.
+    pub params: Vec<BtfParam>,
+}
+
+/// Variable description.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BtfVar {
+    /// Variable type id.
+    pub type_id: u32,
+    /// Raw linkage value.
+    pub linkage: u32,
+}
+
+/// Data section variable description.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BtfDatasecVar {
+    /// Variable type id.
+    pub type_id: u32,
+    /// Offset within the data section.
+    pub offset: u32,
+    /// Variable size in bytes.
+    pub size: u32,
+}
+
+/// Data section description.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BtfDatasec {
+    /// Total size in bytes.
+    pub size: u32,
+    /// Variables in the data section.
+    pub vars: Vec<BtfDatasecVar>,
+}
+
+/// Float description.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BtfFloat {
+    /// Size in bytes.
+    pub size: u32,
+}
+
+/// Declaration tag description.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BtfDeclTag {
+    /// Referenced type id.
+    pub type_id: u32,
+    /// Component index.
+    pub component_idx: i32,
+}
+
+/// Root selection for C declaration rendering.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum BtfRenderRoot {
+    /// Render a specific type id and its dependencies.
+    TypeId(u32),
+    /// Render a named function and its dependencies.
+    Function(String),
+    /// Render a function by type id and its dependencies.
+    FunctionId(u32),
+    /// Render a named datasec and its dependencies.
+    Datasec(String),
+    /// Render a datasec by type id and its dependencies.
+    DatasecId(u32),
+    /// Pick the most useful named root automatically.
+    AutoPrimary,
+}
+
+/// Parses a raw BTF blob into structured BTF types.
+pub fn parse_btf_types(raw: &[u8]) -> Result<Vec<BtfType>> {
+    let (type_section, strings) = parse_sections(raw)?;
+    let mut cursor = 0usize;
+    let mut type_id = 1u32;
+    let mut types = Vec::new();
+
+    while cursor < type_section.len() {
+        if type_section.len() - cursor < 12 {
+            return Err(Error::Query(
+                "failed to parse BTF summary: truncated type record".into(),
+            ));
+        }
+
+        let name_off = read_u32(type_section, cursor)? as usize;
+        let info = read_u32(type_section, cursor + 4)?;
+        let size_or_type = read_u32(type_section, cursor + 8)?;
+        let vlen = (info & 0xffff) as usize;
+        let kind = BtfKind::from_u32((info >> 24) & 0x1f).ok_or_else(|| {
+            Error::Query(format!(
+                "failed to parse BTF summary: unsupported kind {}",
+                (info >> 24) & 0x1f
+            ))
+        })?;
+        let extra_len = type_extra_len(kind, vlen);
+        if cursor + 12 + extra_len > type_section.len() {
+            return Err(Error::Query(
+                "failed to parse BTF summary: truncated kind-specific payload".into(),
+            ));
+        }
+        let extra = &type_section[cursor + 12..cursor + 12 + extra_len];
+        let name = read_btf_string(strings, name_off)?;
+        let data = parse_type_data(kind, size_or_type, vlen, extra, strings)?;
+
+        types.push(BtfType {
+            id: type_id,
+            kind,
+            name,
+            data,
+        });
+
+        cursor += 12 + extra_len;
+        type_id += 1;
+    }
+
+    Ok(types)
+}
+
 /// Parses a raw BTF blob into a compact summary for browsing.
 pub fn parse_btf_summary(raw: &[u8]) -> Result<BtfSummary> {
+    summarize_types(&parse_btf_types(raw)?)
+}
+
+/// Builds a summary from already parsed BTF types.
+pub fn summarize_types(types: &[BtfType]) -> Result<BtfSummary> {
+    let mut kind_counts = BTreeMap::new();
+    let mut named_types = Vec::new();
+    let mut top_level_items = Vec::new();
+
+    for item in types {
+        *kind_counts.entry(item.kind).or_insert(0) += 1;
+        let summary = BtfTypeSummary {
+            id: item.id,
+            kind: item.kind,
+            name: item.name.clone(),
+            display: format_type_summary(item),
+        };
+        if item.name.is_some() {
+            named_types.push(summary.clone());
+        }
+        top_level_items.push(summary);
+    }
+
+    Ok(BtfSummary {
+        type_count: types.len(),
+        kind_counts,
+        named_types,
+        top_level_items,
+    })
+}
+
+/// Renders a selected BTF root and its dependency closure as C declarations.
+pub fn render_btf_c_declarations(btf: &Btf, root: BtfRenderRoot) -> Result<Vec<String>> {
+    let types = btf
+        .parsed_types
+        .as_ref()
+        .ok_or_else(|| Error::Query("BTF parsed types are unavailable".into()))?;
+    let types_by_id: BTreeMap<u32, &BtfType> = types.iter().map(|item| (item.id, item)).collect();
+    let root_id = resolve_render_root(types, &root)
+        .ok_or_else(|| Error::Query("no renderable BTF declaration root found".into()))?;
+
+    let mut state = RenderState::default();
+    collect_render_declarations(root_id, &types_by_id, &mut state)?;
+    if let Some(function_decl) = render_function_declaration(root_id, &types_by_id)? {
+        state.functions.push(function_decl);
+    }
+
+    let mut lines = Vec::new();
+    append_group(&mut lines, &state.typedefs);
+    append_group(&mut lines, &state.enums);
+    append_group(&mut lines, &state.composites);
+    append_group(&mut lines, &state.vars);
+    append_group(&mut lines, &state.functions);
+    if lines.is_empty() {
+        return Err(Error::Query(
+            "no renderable BTF declarations were produced".into(),
+        ));
+    }
+    Ok(lines)
+}
+
+fn append_group(lines: &mut Vec<String>, group: &[String]) {
+    if group.is_empty() {
+        return;
+    }
+    if !lines.is_empty() {
+        lines.push(String::new());
+    }
+    lines.extend(group.iter().cloned());
+}
+
+#[derive(Default)]
+struct RenderState {
+    visiting: BTreeSet<u32>,
+    emitted: BTreeSet<u32>,
+    typedefs: Vec<String>,
+    enums: Vec<String>,
+    composites: Vec<String>,
+    vars: Vec<String>,
+    functions: Vec<String>,
+}
+
+fn collect_render_declarations(
+    type_id: u32,
+    types_by_id: &BTreeMap<u32, &BtfType>,
+    state: &mut RenderState,
+) -> Result<()> {
+    if state.emitted.contains(&type_id) || state.visiting.contains(&type_id) {
+        return Ok(());
+    }
+
+    let Some(item) = types_by_id.get(&type_id) else {
+        return Ok(());
+    };
+    state.visiting.insert(type_id);
+
+    match &item.data {
+        BtfTypeData::Typedef(inner)
+        | BtfTypeData::Volatile(inner)
+        | BtfTypeData::Const(inner)
+        | BtfTypeData::Restrict(inner)
+        | BtfTypeData::TypeTag(inner)
+        | BtfTypeData::Ptr(inner) => {
+            collect_render_declarations(inner.type_id, types_by_id, state)?;
+        }
+        BtfTypeData::Array(array) => {
+            collect_render_declarations(array.type_id, types_by_id, state)?;
+        }
+        BtfTypeData::Struct(composite) | BtfTypeData::Union(composite) => {
+            for member in &composite.members {
+                collect_render_declarations(member.type_id, types_by_id, state)?;
+            }
+        }
+        BtfTypeData::Func(func) => {
+            collect_render_declarations(func.proto_type_id, types_by_id, state)?;
+        }
+        BtfTypeData::FuncProto(proto) => {
+            collect_render_declarations(proto.ret_type_id, types_by_id, state)?;
+            for param in &proto.params {
+                collect_render_declarations(param.type_id, types_by_id, state)?;
+            }
+        }
+        BtfTypeData::Var(var) => {
+            collect_render_declarations(var.type_id, types_by_id, state)?;
+        }
+        BtfTypeData::Datasec(datasec) => {
+            for var in &datasec.vars {
+                collect_render_declarations(var.type_id, types_by_id, state)?;
+            }
+        }
+        BtfTypeData::DeclTag(tag) => {
+            collect_render_declarations(tag.type_id, types_by_id, state)?;
+        }
+        BtfTypeData::Int(_)
+        | BtfTypeData::Enum(_)
+        | BtfTypeData::Enum64(_)
+        | BtfTypeData::Fwd(_)
+        | BtfTypeData::Float(_) => {}
+    }
+
+    match &item.data {
+        BtfTypeData::Typedef(inner) => {
+            if let Some(name) = &item.name {
+                let ty = render_type_expr(inner.type_id, types_by_id, None)?;
+                state.typedefs.push(format!("typedef {ty} {name};"));
+            }
+            state.emitted.insert(type_id);
+        }
+        BtfTypeData::Enum(enum_type) => {
+            state
+                .enums
+                .push(render_enum(item, &enum_type.members, enum_type.size));
+            state.emitted.insert(type_id);
+        }
+        BtfTypeData::Enum64(enum_type) => {
+            state
+                .enums
+                .push(render_enum64(item, &enum_type.members, enum_type.size));
+            state.emitted.insert(type_id);
+        }
+        BtfTypeData::Struct(composite) | BtfTypeData::Union(composite) => {
+            state
+                .composites
+                .push(render_composite(item, composite, types_by_id)?);
+            state.emitted.insert(type_id);
+        }
+        BtfTypeData::Var(var) => {
+            if let Some(name) = &item.name {
+                let decl = render_type_expr(var.type_id, types_by_id, Some(name))?;
+                state.vars.push(format!("{decl};"));
+            }
+            state.emitted.insert(type_id);
+        }
+        BtfTypeData::Datasec(datasec) => {
+            if let Some(name) = &item.name {
+                state
+                    .vars
+                    .push(format!("/* datasec {name} size={} */", datasec.size));
+            }
+            state.emitted.insert(type_id);
+        }
+        BtfTypeData::Func(_)
+        | BtfTypeData::FuncProto(_)
+        | BtfTypeData::Int(_)
+        | BtfTypeData::Ptr(_)
+        | BtfTypeData::Array(_)
+        | BtfTypeData::Fwd(_)
+        | BtfTypeData::Volatile(_)
+        | BtfTypeData::Const(_)
+        | BtfTypeData::Restrict(_)
+        | BtfTypeData::Float(_)
+        | BtfTypeData::DeclTag(_)
+        | BtfTypeData::TypeTag(_) => {
+            state.emitted.insert(type_id);
+        }
+    }
+
+    state.visiting.remove(&type_id);
+    Ok(())
+}
+
+fn resolve_render_root(types: &[BtfType], root: &BtfRenderRoot) -> Option<u32> {
+    match root {
+        BtfRenderRoot::TypeId(id)
+        | BtfRenderRoot::FunctionId(id)
+        | BtfRenderRoot::DatasecId(id) => Some(*id),
+        BtfRenderRoot::Function(name) => find_named_kind(types, BtfKind::Func, name),
+        BtfRenderRoot::Datasec(name) => find_named_kind(types, BtfKind::Datasec, name),
+        BtfRenderRoot::AutoPrimary => first_named_kind(types, BtfKind::Func)
+            .or_else(|| first_named_kind(types, BtfKind::Datasec))
+            .or_else(|| first_named_kind(types, BtfKind::Var))
+            .or_else(|| first_named_kind(types, BtfKind::Struct))
+            .or_else(|| first_named_kind(types, BtfKind::Union))
+            .or_else(|| first_named_kind(types, BtfKind::Typedef)),
+    }
+}
+
+fn find_named_kind(types: &[BtfType], kind: BtfKind, name: &str) -> Option<u32> {
+    types
+        .iter()
+        .find(|item| item.kind == kind && item.name.as_deref() == Some(name))
+        .map(|item| item.id)
+}
+
+fn first_named_kind(types: &[BtfType], kind: BtfKind) -> Option<u32> {
+    types
+        .iter()
+        .find(|item| item.kind == kind && item.name.as_deref().is_some_and(|name| name != "(anon)"))
+        .map(|item| item.id)
+}
+
+fn render_function_declaration(
+    type_id: u32,
+    types_by_id: &BTreeMap<u32, &BtfType>,
+) -> Result<Option<String>> {
+    let Some(item) = types_by_id.get(&type_id) else {
+        return Ok(None);
+    };
+    let BtfTypeData::Func(func) = &item.data else {
+        return Ok(None);
+    };
+    let func_name = item.name.clone().unwrap_or_else(|| format!("fn_{type_id}"));
+    let Some(proto_type) = types_by_id.get(&func.proto_type_id) else {
+        return Ok(None);
+    };
+    let BtfTypeData::FuncProto(proto) = &proto_type.data else {
+        return Ok(None);
+    };
+
+    let ret = render_type_expr(proto.ret_type_id, types_by_id, None)?;
+    let params = if proto.params.is_empty() {
+        "void".into()
+    } else {
+        proto
+            .params
+            .iter()
+            .enumerate()
+            .map(|(index, param)| {
+                let name = param.name.clone().unwrap_or_else(|| format!("arg{index}"));
+                render_type_expr(param.type_id, types_by_id, Some(&name))
+            })
+            .collect::<Result<Vec<_>>>()?
+            .join(", ")
+    };
+
+    Ok(Some(format!("{ret} {func_name}({params});")))
+}
+
+fn render_composite(
+    item: &BtfType,
+    composite: &BtfComposite,
+    types_by_id: &BTreeMap<u32, &BtfType>,
+) -> Result<String> {
+    let kind = if item.kind == BtfKind::Union {
+        "union"
+    } else {
+        "struct"
+    };
+    let mut lines = Vec::new();
+    let header = if let Some(name) = &item.name {
+        format!("{kind} {name} {{")
+    } else {
+        format!("{kind} {{")
+    };
+    lines.push(header);
+
+    for member in &composite.members {
+        let member_name = member.name.as_deref();
+        let decl = render_member_decl(member.type_id, member_name, types_by_id)?;
+        lines.push(format!("\t{decl};"));
+    }
+
+    let footer = if item.name.is_some() { "};" } else { "}" };
+    lines.push(footer.into());
+    Ok(lines.join("\n"))
+}
+
+fn render_enum(item: &BtfType, members: &[BtfEnumMember], _size: u32) -> String {
+    let header = item
+        .name
+        .as_deref()
+        .map(|name| format!("enum {name} {{"))
+        .unwrap_or_else(|| "enum {".into());
+    let mut lines = vec![header];
+    for member in members {
+        lines.push(format!("\t{} = {},", member.name, member.value));
+    }
+    lines.push("};".into());
+    lines.join("\n")
+}
+
+fn render_enum64(item: &BtfType, members: &[BtfEnum64Member], _size: u32) -> String {
+    let header = item
+        .name
+        .as_deref()
+        .map(|name| format!("enum {name} {{"))
+        .unwrap_or_else(|| "enum {".into());
+    let mut lines = vec![header];
+    for member in members {
+        lines.push(format!("\t{} = {},", member.name, member.value));
+    }
+    lines.push("};".into());
+    lines.join("\n")
+}
+
+fn render_member_decl(
+    type_id: u32,
+    member_name: Option<&str>,
+    types_by_id: &BTreeMap<u32, &BtfType>,
+) -> Result<String> {
+    let Some(item) = types_by_id.get(&type_id) else {
+        return Ok(member_name.unwrap_or("field").into());
+    };
+    match &item.data {
+        BtfTypeData::Struct(composite) | BtfTypeData::Union(composite) if item.name.is_none() => {
+            let kind = if item.kind == BtfKind::Union {
+                "union"
+            } else {
+                "struct"
+            };
+            let mut lines = vec![format!("{kind} {{")];
+            for member in &composite.members {
+                let decl = render_member_decl(member.type_id, member.name.as_deref(), types_by_id)?;
+                lines.push(format!("\t{decl};"));
+            }
+            let suffix = member_name
+                .map(|name| format!("}} {name}"))
+                .unwrap_or_else(|| "}".into());
+            lines.push(suffix);
+            Ok(lines.join("\n"))
+        }
+        _ => render_type_expr(type_id, types_by_id, member_name),
+    }
+}
+
+fn render_type_expr(
+    type_id: u32,
+    types_by_id: &BTreeMap<u32, &BtfType>,
+    declarator: Option<&str>,
+) -> Result<String> {
+    let Some(item) = types_by_id.get(&type_id) else {
+        return Ok(declarator.unwrap_or("void").into());
+    };
+
+    match &item.data {
+        BtfTypeData::Int(_)
+        | BtfTypeData::Float(_)
+        | BtfTypeData::Enum(_)
+        | BtfTypeData::Enum64(_) => {
+            let base = render_named_base(item);
+            Ok(attach_declarator(base, declarator))
+        }
+        BtfTypeData::Typedef(_)
+        | BtfTypeData::Fwd(_)
+        | BtfTypeData::Struct(_)
+        | BtfTypeData::Union(_) => {
+            let base = render_named_base(item);
+            Ok(attach_declarator(base, declarator))
+        }
+        BtfTypeData::Ptr(inner) => {
+            let next = match declarator {
+                Some(current) => format!("*{current}"),
+                None => "*".into(),
+            };
+            render_type_expr(inner.type_id, types_by_id, Some(&next))
+        }
+        BtfTypeData::Array(array) => {
+            let next = match declarator {
+                Some(current) => format!("{current}[{}]", array.nr_elems),
+                None => format!("[{}]", array.nr_elems),
+            };
+            render_type_expr(array.type_id, types_by_id, Some(&next))
+        }
+        BtfTypeData::Volatile(inner) => {
+            prepend_qualifier("volatile", inner.type_id, declarator, types_by_id)
+        }
+        BtfTypeData::Const(inner) => {
+            prepend_qualifier("const", inner.type_id, declarator, types_by_id)
+        }
+        BtfTypeData::Restrict(inner) => {
+            prepend_qualifier("restrict", inner.type_id, declarator, types_by_id)
+        }
+        BtfTypeData::TypeTag(inner) => render_type_expr(inner.type_id, types_by_id, declarator),
+        BtfTypeData::Func(_)
+        | BtfTypeData::FuncProto(_)
+        | BtfTypeData::Var(_)
+        | BtfTypeData::Datasec(_)
+        | BtfTypeData::DeclTag(_) => Ok(attach_declarator("void".into(), declarator)),
+    }
+}
+
+fn prepend_qualifier(
+    qualifier: &str,
+    type_id: u32,
+    declarator: Option<&str>,
+    types_by_id: &BTreeMap<u32, &BtfType>,
+) -> Result<String> {
+    let rendered = render_type_expr(type_id, types_by_id, declarator)?;
+    if rendered.starts_with(qualifier) {
+        Ok(rendered)
+    } else {
+        Ok(format!("{qualifier} {rendered}"))
+    }
+}
+
+fn attach_declarator(base: String, declarator: Option<&str>) -> String {
+    match declarator {
+        Some(declarator) if !declarator.is_empty() => {
+            let glue = if declarator.starts_with('[') { "" } else { " " };
+            format!("{base}{glue}{declarator}")
+        }
+        _ => base,
+    }
+}
+
+fn render_named_base(item: &BtfType) -> String {
+    match item.kind {
+        BtfKind::Struct => item
+            .name
+            .as_deref()
+            .map(|name| format!("struct {name}"))
+            .unwrap_or_else(|| "struct".into()),
+        BtfKind::Union => item
+            .name
+            .as_deref()
+            .map(|name| format!("union {name}"))
+            .unwrap_or_else(|| "union".into()),
+        BtfKind::Enum | BtfKind::Enum64 => item
+            .name
+            .as_deref()
+            .map(|name| format!("enum {name}"))
+            .unwrap_or_else(|| "enum".into()),
+        _ => item.name.clone().unwrap_or_else(|| "void".into()),
+    }
+}
+
+fn format_type_summary(item: &BtfType) -> String {
+    let label = item.name.as_deref().unwrap_or("(anon)");
+    match &item.data {
+        BtfTypeData::Int(int_type) => {
+            format!("{} {} {} size={}", item.kind, item.id, label, int_type.size)
+        }
+        BtfTypeData::Ptr(inner) => {
+            format!("{} {} {} -> {}", item.kind, item.id, label, inner.type_id)
+        }
+        BtfTypeData::Array(_) => format!("{} {} {}", item.kind, item.id, label),
+        BtfTypeData::Struct(composite) | BtfTypeData::Union(composite) => format!(
+            "{} {} {} size={} members={}",
+            item.kind,
+            item.id,
+            label,
+            composite.size,
+            composite.members.len()
+        ),
+        BtfTypeData::Enum(enum_type) => format!(
+            "{} {} {} entries={}",
+            item.kind,
+            item.id,
+            label,
+            enum_type.members.len()
+        ),
+        BtfTypeData::Enum64(enum_type) => format!(
+            "{} {} {} entries={}",
+            item.kind,
+            item.id,
+            label,
+            enum_type.members.len()
+        ),
+        BtfTypeData::Fwd(_) => format!("{} {} {}", item.kind, item.id, label),
+        BtfTypeData::Typedef(inner)
+        | BtfTypeData::Volatile(inner)
+        | BtfTypeData::Const(inner)
+        | BtfTypeData::Restrict(inner)
+        | BtfTypeData::TypeTag(inner) => {
+            format!("{} {} {} -> {}", item.kind, item.id, label, inner.type_id)
+        }
+        BtfTypeData::Func(func) => format!(
+            "{} {} {} -> proto {}",
+            item.kind, item.id, label, func.proto_type_id
+        ),
+        BtfTypeData::FuncProto(proto) => format!(
+            "{} {} {} params={}",
+            item.kind,
+            item.id,
+            label,
+            proto.params.len()
+        ),
+        BtfTypeData::Var(var) => {
+            format!("{} {} {} -> {}", item.kind, item.id, label, var.type_id)
+        }
+        BtfTypeData::Datasec(datasec) => format!(
+            "{} {} {} size={} vars={}",
+            item.kind,
+            item.id,
+            label,
+            datasec.size,
+            datasec.vars.len()
+        ),
+        BtfTypeData::Float(float_type) => {
+            format!(
+                "{} {} {} size={}",
+                item.kind, item.id, label, float_type.size
+            )
+        }
+        BtfTypeData::DeclTag(_) => format!("{} {} {}", item.kind, item.id, label),
+    }
+}
+
+fn parse_sections(raw: &[u8]) -> Result<(&[u8], &[u8])> {
     if raw.len() < BTF_MIN_HEADER_LEN {
         return Err(Error::Query(
             "failed to parse BTF summary: blob too small".into(),
@@ -153,7 +969,6 @@ pub fn parse_btf_summary(raw: &[u8]) -> Result<BtfSummary> {
     let type_len = read_u32(raw, 12)? as usize;
     let str_off = read_u32(raw, 16)? as usize;
     let str_len = read_u32(raw, 20)? as usize;
-
     let type_start = hdr_len
         .checked_add(type_off)
         .ok_or_else(|| Error::Query("failed to parse BTF summary: invalid type offset".into()))?;
@@ -173,62 +988,7 @@ pub fn parse_btf_summary(raw: &[u8]) -> Result<BtfSummary> {
         ));
     }
 
-    let mut kind_counts = BTreeMap::new();
-    let mut named_types = Vec::new();
-    let mut top_level_items = Vec::new();
-    let type_section = &raw[type_start..type_end];
-    let strings = &raw[str_start..str_end];
-    let mut cursor = 0usize;
-    let mut type_id = 1u32;
-
-    while cursor < type_section.len() {
-        if type_section.len() - cursor < 12 {
-            return Err(Error::Query(
-                "failed to parse BTF summary: truncated type record".into(),
-            ));
-        }
-
-        let name_off = read_u32(type_section, cursor)? as usize;
-        let info = read_u32(type_section, cursor + 4)?;
-        let size_or_type = read_u32(type_section, cursor + 8)?;
-        let vlen = (info & 0xffff) as usize;
-        let kind = BtfKind::from_u32((info >> 24) & 0x1f).ok_or_else(|| {
-            Error::Query(format!(
-                "failed to parse BTF summary: unsupported kind {}",
-                (info >> 24) & 0x1f
-            ))
-        })?;
-
-        let extra_len = type_extra_len(kind, vlen);
-        if cursor + 12 + extra_len > type_section.len() {
-            return Err(Error::Query(
-                "failed to parse BTF summary: truncated kind-specific payload".into(),
-            ));
-        }
-
-        let name = read_btf_string(strings, name_off)?;
-        let summary = BtfTypeSummary {
-            id: type_id,
-            kind,
-            name: name.clone(),
-            display: format_type_display(kind, type_id, name.as_deref(), size_or_type, vlen),
-        };
-        *kind_counts.entry(kind).or_insert(0) += 1;
-        if name.is_some() {
-            named_types.push(summary.clone());
-        }
-        top_level_items.push(summary);
-
-        cursor += 12 + extra_len;
-        type_id += 1;
-    }
-
-    Ok(BtfSummary {
-        type_count: top_level_items.len(),
-        kind_counts,
-        named_types,
-        top_level_items,
-    })
+    Ok((&raw[type_start..type_end], &raw[str_start..str_end]))
 }
 
 fn type_extra_len(kind: BtfKind, vlen: usize) -> usize {
@@ -254,45 +1014,144 @@ fn type_extra_len(kind: BtfKind, vlen: usize) -> usize {
     }
 }
 
-fn format_type_display(
+fn parse_type_data(
     kind: BtfKind,
-    id: u32,
-    name: Option<&str>,
     size_or_type: u32,
     vlen: usize,
-) -> String {
-    let label = name.unwrap_or("(anon)");
-    match kind {
-        BtfKind::Int => format!("{} {} {} size={}", kind, id, label, size_or_type),
-        BtfKind::Ptr => format!("{} {} {} -> {}", kind, id, label, size_or_type),
-        BtfKind::Array => format!("{} {} {}", kind, id, label),
+    extra: &[u8],
+    strings: &[u8],
+) -> Result<BtfTypeData> {
+    Ok(match kind {
+        BtfKind::Int => {
+            let encoding = read_u32(extra, 0)?;
+            BtfTypeData::Int(BtfInt {
+                size: size_or_type,
+                bits_offset: ((encoding >> 16) & 0xff) as u8,
+                nr_bits: (encoding & 0xff) as u8,
+                encoding: ((encoding >> 24) & 0x0f) as u8,
+            })
+        }
+        BtfKind::Ptr => BtfTypeData::Ptr(BtfTypeIdRef {
+            type_id: size_or_type,
+        }),
+        BtfKind::Array => BtfTypeData::Array(BtfArray {
+            type_id: read_u32(extra, 0)?,
+            index_type_id: read_u32(extra, 4)?,
+            nr_elems: read_u32(extra, 8)?,
+        }),
         BtfKind::Struct | BtfKind::Union => {
-            format!(
-                "{} {} {} size={} members={}",
-                kind, id, label, size_or_type, vlen
-            )
+            let mut members = Vec::with_capacity(vlen);
+            for index in 0..vlen {
+                let offset = index * 12;
+                members.push(BtfMember {
+                    name: read_btf_string(strings, read_u32(extra, offset)? as usize)?,
+                    type_id: read_u32(extra, offset + 4)?,
+                    bits_offset: read_u32(extra, offset + 8)?,
+                });
+            }
+            let composite = BtfComposite {
+                size: size_or_type,
+                members,
+            };
+            if kind == BtfKind::Struct {
+                BtfTypeData::Struct(composite)
+            } else {
+                BtfTypeData::Union(composite)
+            }
         }
-        BtfKind::Enum | BtfKind::Enum64 => {
-            format!("{} {} {} entries={}", kind, id, label, vlen)
+        BtfKind::Enum => {
+            let mut members = Vec::with_capacity(vlen);
+            for index in 0..vlen {
+                let offset = index * 8;
+                members.push(BtfEnumMember {
+                    name: read_btf_string(strings, read_u32(extra, offset)? as usize)?
+                        .unwrap_or_else(|| "(anon)".into()),
+                    value: read_u32(extra, offset + 4)? as i32,
+                });
+            }
+            BtfTypeData::Enum(BtfEnum {
+                size: size_or_type,
+                members,
+            })
         }
-        BtfKind::Fwd => format!("{} {} {}", kind, id, label),
-        BtfKind::Typedef
-        | BtfKind::Volatile
-        | BtfKind::Const
-        | BtfKind::Restrict
-        | BtfKind::TypeTag => format!("{} {} {} -> {}", kind, id, label, size_or_type),
-        BtfKind::Func => format!("{} {} {} -> proto {}", kind, id, label, size_or_type),
-        BtfKind::FuncProto => format!("{} {} {} params={}", kind, id, label, vlen),
-        BtfKind::Var => format!("{} {} {} -> {}", kind, id, label, size_or_type),
+        BtfKind::Fwd => BtfTypeData::Fwd(BtfFwd {
+            fwd_kind: size_or_type,
+        }),
+        BtfKind::Typedef => BtfTypeData::Typedef(BtfTypeIdRef {
+            type_id: size_or_type,
+        }),
+        BtfKind::Volatile => BtfTypeData::Volatile(BtfTypeIdRef {
+            type_id: size_or_type,
+        }),
+        BtfKind::Const => BtfTypeData::Const(BtfTypeIdRef {
+            type_id: size_or_type,
+        }),
+        BtfKind::Restrict => BtfTypeData::Restrict(BtfTypeIdRef {
+            type_id: size_or_type,
+        }),
+        BtfKind::Func => BtfTypeData::Func(BtfFunc {
+            proto_type_id: size_or_type,
+            linkage: vlen as u32,
+        }),
+        BtfKind::FuncProto => {
+            let mut params = Vec::with_capacity(vlen);
+            for index in 0..vlen {
+                let offset = index * 8;
+                params.push(BtfParam {
+                    name: read_btf_string(strings, read_u32(extra, offset)? as usize)?,
+                    type_id: read_u32(extra, offset + 4)?,
+                });
+            }
+            BtfTypeData::FuncProto(BtfFuncProto {
+                ret_type_id: size_or_type,
+                params,
+            })
+        }
+        BtfKind::Var => BtfTypeData::Var(BtfVar {
+            type_id: size_or_type,
+            linkage: read_u32(extra, 0)?,
+        }),
         BtfKind::Datasec => {
-            format!(
-                "{} {} {} size={} vars={}",
-                kind, id, label, size_or_type, vlen
-            )
+            let mut vars = Vec::with_capacity(vlen);
+            for index in 0..vlen {
+                let offset = index * 12;
+                vars.push(BtfDatasecVar {
+                    type_id: read_u32(extra, offset)?,
+                    offset: read_u32(extra, offset + 4)?,
+                    size: read_u32(extra, offset + 8)?,
+                });
+            }
+            BtfTypeData::Datasec(BtfDatasec {
+                size: size_or_type,
+                vars,
+            })
         }
-        BtfKind::Float => format!("{} {} {} size={}", kind, id, label, size_or_type),
-        BtfKind::DeclTag => format!("{} {} {}", kind, id, label),
-    }
+        BtfKind::Float => BtfTypeData::Float(BtfFloat { size: size_or_type }),
+        BtfKind::DeclTag => BtfTypeData::DeclTag(BtfDeclTag {
+            type_id: size_or_type,
+            component_idx: read_u32(extra, 4)? as i32,
+        }),
+        BtfKind::TypeTag => BtfTypeData::TypeTag(BtfTypeIdRef {
+            type_id: size_or_type,
+        }),
+        BtfKind::Enum64 => {
+            let mut members = Vec::with_capacity(vlen);
+            for index in 0..vlen {
+                let offset = index * 12;
+                let low = read_u32(extra, offset + 4)? as u64;
+                let high = read_u32(extra, offset + 8)? as u64;
+                members.push(BtfEnum64Member {
+                    name: read_btf_string(strings, read_u32(extra, offset)? as usize)?
+                        .unwrap_or_else(|| "(anon)".into()),
+                    value: (high << 32) | low,
+                });
+            }
+            BtfTypeData::Enum64(BtfEnum64 {
+                size: size_or_type,
+                members,
+            })
+        }
+    })
 }
 
 fn read_u16(bytes: &[u8], offset: usize) -> Result<u16> {
@@ -332,13 +1191,18 @@ fn read_btf_string(strings: &[u8], offset: usize) -> Result<Option<String>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_btf_summary, BtfKind, BTF_MAGIC};
+    use super::{
+        parse_btf_summary, parse_btf_types, render_btf_c_declarations, Btf, BtfKind, BtfOwnerKind,
+        BtfRenderRoot, BtfSummary, BTF_MAGIC,
+    };
 
     #[test]
     fn parses_basic_kinds_from_a_valid_blob() {
         let raw = sample_btf_blob();
+        let types = parse_btf_types(&raw).unwrap();
         let summary = parse_btf_summary(&raw).unwrap();
 
+        assert_eq!(types.len(), 4);
         assert_eq!(summary.type_count, 4);
         assert_eq!(summary.kind_counts.get(&BtfKind::Int), Some(&1));
         assert_eq!(summary.kind_counts.get(&BtfKind::Typedef), Some(&1));
@@ -352,9 +1216,75 @@ mod tests {
     }
 
     #[test]
+    fn parses_function_proto_var_and_datasec_records() {
+        let raw = render_sample_blob();
+        let types = parse_btf_types(&raw).unwrap();
+
+        assert!(matches!(types[2].kind, BtfKind::Ptr));
+        assert!(matches!(types[3].kind, BtfKind::Struct));
+        assert!(matches!(types[4].kind, BtfKind::FuncProto));
+        assert!(matches!(types[5].kind, BtfKind::Func));
+        assert!(matches!(types[6].kind, BtfKind::Var));
+        assert!(matches!(types[7].kind, BtfKind::Datasec));
+    }
+
+    #[test]
     fn rejects_truncated_blobs() {
         let error = parse_btf_summary(&[0x9f, 0xeb, 0x01]).unwrap_err();
         assert!(error.to_string().contains("failed to parse BTF summary"));
+    }
+
+    #[test]
+    fn renders_c_declarations_for_function_closure() {
+        let raw = render_sample_blob();
+        let parsed_types = parse_btf_types(&raw).unwrap();
+        let summary = summarize_types(&parsed_types).unwrap();
+        let btf = Btf {
+            id: crate::BtfId(16),
+            name: None,
+            size: Some(raw.len() as u32),
+            is_kernel: false,
+            owner_kind: BtfOwnerKind::Program,
+            owner_label: Some("demo [prog]".into()),
+            summary: Some(summary),
+            parsed_types: Some(parsed_types),
+            program_ids: vec![],
+            map_ids: vec![],
+        };
+
+        let rendered = render_btf_c_declarations(&btf, BtfRenderRoot::AutoPrimary).unwrap();
+        let output = rendered.join("\n");
+
+        assert!(output.contains("typedef unsigned int __u32;"));
+        assert!(output.contains("struct foo {"));
+        assert!(output.contains("__u32 field;"));
+        assert!(output.contains("int demo_fn(struct foo *ctx);"));
+    }
+
+    #[test]
+    fn renders_arrays_and_inline_unions() {
+        let raw = render_union_blob();
+        let parsed_types = parse_btf_types(&raw).unwrap();
+        let summary = summarize_types(&parsed_types).unwrap();
+        let btf = Btf {
+            id: crate::BtfId(17),
+            name: None,
+            size: Some(raw.len() as u32),
+            is_kernel: false,
+            owner_kind: BtfOwnerKind::Program,
+            owner_label: Some("demo [prog]".into()),
+            summary: Some(summary),
+            parsed_types: Some(parsed_types),
+            program_ids: vec![],
+            map_ids: vec![],
+        };
+
+        let rendered = render_btf_c_declarations(&btf, BtfRenderRoot::Function("demo_fn".into()))
+            .unwrap()
+            .join("\n");
+        assert!(rendered.contains("__u32 values[4];"));
+        assert!(rendered.contains("union {"));
+        assert!(rendered.contains("int demo_fn(struct wrapper *ctx);"));
     }
 
     fn sample_btf_blob() -> Vec<u8> {
@@ -372,6 +1302,86 @@ mod tests {
         push_type(&mut types, 19, 12, 0, 7, &[]);
 
         let strings = b"\0int\0u32\0foo\0field\0demo\0".to_vec();
+        assemble_blob(types, strings)
+    }
+
+    fn render_sample_blob() -> Vec<u8> {
+        let mut types = Vec::new();
+        push_type(&mut types, 1, 1, 0, 4, &[0, 0, 0, 32]);
+        push_type(&mut types, 5, 8, 0, 1, &[]);
+        push_type(&mut types, 11, 2, 0, 3, &[]);
+        push_type(
+            &mut types,
+            15,
+            4,
+            1,
+            4,
+            &[19, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0],
+        );
+        push_type(&mut types, 0, 13, 1, 1, &[23, 0, 0, 0, 3, 0, 0, 0]);
+        push_type(&mut types, 31, 12, 0, 5, &[]);
+        push_type(&mut types, 39, 14, 0, 4, &[1, 0, 0, 0]);
+        push_type(
+            &mut types,
+            46,
+            15,
+            1,
+            4,
+            &[7, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0],
+        );
+
+        let strings = b"\0int\0__u32\0foo\0field\0ctx\0demo_fn\0demo_var\0.rodata\0".to_vec();
+        assemble_blob(types, strings)
+    }
+
+    fn render_union_blob() -> Vec<u8> {
+        let mut types = Vec::new();
+        push_type(&mut types, 1, 1, 0, 4, &[0, 0, 0, 32]);
+        push_type(&mut types, 5, 8, 0, 1, &[]);
+        push_type(
+            &mut types,
+            11,
+            3,
+            0,
+            0,
+            &[2, 0, 0, 0, 1, 0, 0, 0, 4, 0, 0, 0],
+        );
+        push_type(
+            &mut types,
+            15,
+            4,
+            1,
+            16,
+            &[22, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0],
+        );
+        push_type(&mut types, 0, 2, 0, 4, &[]);
+        push_type(
+            &mut types,
+            0,
+            5,
+            1,
+            8,
+            &[29, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0],
+        );
+        push_type(
+            &mut types,
+            38,
+            4,
+            2,
+            24,
+            &[
+                46, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 6, 0, 0, 0, 128, 0, 0, 0,
+            ],
+        );
+        push_type(&mut types, 0, 2, 0, 7, &[]);
+        push_type(&mut types, 0, 13, 1, 1, &[54, 0, 0, 0, 8, 0, 0, 0]);
+        push_type(&mut types, 61, 12, 0, 9, &[]);
+
+        let strings = b"\0int\0__u32\0values\0sk\0wrapper\0inner\0ctx\0demo_fn\0".to_vec();
+        assemble_blob(types, strings)
+    }
+
+    fn assemble_blob(types: Vec<u8>, strings: Vec<u8>) -> Vec<u8> {
         let mut raw = Vec::new();
         raw.extend_from_slice(&BTF_MAGIC.to_le_bytes());
         raw.push(1);
