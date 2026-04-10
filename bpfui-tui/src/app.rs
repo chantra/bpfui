@@ -1376,6 +1376,7 @@ mod tests {
             is_kernel: false,
             owner_kind: bpfui_core::BtfOwnerKind::Unreferenced,
             owner_label: None,
+            summary: None,
             program_ids: vec![],
             map_ids: vec![],
         };
@@ -1386,6 +1387,7 @@ mod tests {
             is_kernel: true,
             owner_kind: bpfui_core::BtfOwnerKind::Kernel,
             owner_label: Some("vmlinux".into()),
+            summary: None,
             program_ids: vec![],
             map_ids: vec![],
         };
@@ -1406,6 +1408,7 @@ mod tests {
             is_kernel: false,
             owner_kind: bpfui_core::BtfOwnerKind::Program,
             owner_label: Some("xdp_ingress [prog]".into()),
+            summary: None,
             program_ids: vec![ProgramId(1)],
             map_ids: vec![],
         };

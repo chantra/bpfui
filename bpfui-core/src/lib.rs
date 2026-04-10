@@ -5,6 +5,7 @@
 #[cfg(not(target_os = "linux"))]
 compile_error!("bpfui-core only supports Linux hosts and targets");
 
+mod btf;
 mod error;
 mod linux;
 mod map_entries;
@@ -12,6 +13,7 @@ mod model;
 mod snapshot;
 mod stats;
 
+pub use btf::{parse_btf_summary, BtfKind, BtfSummary, BtfTypeSummary};
 pub use error::{Error, Result};
 pub use map_entries::{MapEntries, MapEntry, MapEntryValue};
 pub use model::{

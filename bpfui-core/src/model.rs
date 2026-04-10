@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use crate::ProgramRuntimeStats;
+use crate::{BtfSummary, ProgramRuntimeStats};
 
 /// Identifier of a BPF program.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -135,6 +135,8 @@ pub struct Btf {
     pub owner_kind: BtfOwnerKind,
     /// Best-effort synthetic owner label for anonymous BTF objects.
     pub owner_label: Option<String>,
+    /// Parsed summary for the raw BTF blob when available.
+    pub summary: Option<BtfSummary>,
     /// Programs that reference this BTF object.
     pub program_ids: Vec<ProgramId>,
     /// Maps that reference this BTF object.
