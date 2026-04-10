@@ -45,6 +45,7 @@ pub struct App {
     error_message: Option<String>,
     help_open: bool,
     map_viewer: Option<MapViewer>,
+    btf_viewer: Option<BtfViewer>,
     stats_enabled: bool,
     runtime_stats_guard: Option<RuntimeStatsGuard>,
     previous_program_stats: BTreeMap<ProgramId, ProgramRuntimeStats>,
@@ -62,6 +63,14 @@ struct MapViewer {
     entries: Vec<String>,
     selected: usize,
     truncated: bool,
+}
+
+#[derive(Clone, Debug)]
+struct BtfViewer {
+    btf_id: bpfui_core::BtfId,
+    title: String,
+    entries: Vec<String>,
+    selected: usize,
 }
 
 impl App {
@@ -105,6 +114,7 @@ impl App {
             error_message,
             help_open: false,
             map_viewer: None,
+            btf_viewer: None,
             stats_enabled: false,
             runtime_stats_guard: None,
             previous_program_stats: BTreeMap::new(),
@@ -149,6 +159,11 @@ impl App {
     /// Returns whether the map viewer overlay is visible.
     pub fn map_viewer_open(&self) -> bool {
         self.map_viewer.is_some()
+    }
+
+    /// Returns whether the BTF viewer overlay is visible.
+    pub fn btf_viewer_open(&self) -> bool {
+        self.btf_viewer.is_some()
     }
 
     /// Returns whether runtime stats sampling is enabled.
@@ -327,6 +342,36 @@ impl App {
         self.map_viewer = None;
     }
 
+    /// Opens a read-only viewer for the selected BTF object if one is selected.
+    pub fn open_btf_viewer(&mut self) {
+        let Some(EntityId::Btf(btf_id)) = self.selected_entity() else {
+            return;
+        };
+        let Some(btf) = self.snapshot.btf_object(btf_id) else {
+            return;
+        };
+        let Some(summary) = &btf.summary else {
+            self.error_message = Some("BTF type details are unavailable for this object".into());
+            return;
+        };
+
+        self.btf_viewer = Some(BtfViewer {
+            btf_id,
+            title: btf_display_name(btf),
+            entries: summary
+                .top_level_items
+                .iter()
+                .map(|item| item.display.clone())
+                .collect(),
+            selected: 0,
+        });
+    }
+
+    /// Closes the BTF viewer overlay.
+    pub fn close_btf_viewer(&mut self) {
+        self.btf_viewer = None;
+    }
+
     /// Moves the map viewer selection down.
     pub fn next_map_entry(&mut self) {
         if let Some(viewer) = &mut self.map_viewer {
@@ -337,6 +382,20 @@ impl App {
     /// Moves the map viewer selection up.
     pub fn previous_map_entry(&mut self) {
         if let Some(viewer) = &mut self.map_viewer {
+            viewer.selected = wrap_previous(viewer.selected, viewer.entries.len());
+        }
+    }
+
+    /// Moves the BTF viewer selection down.
+    pub fn next_btf_entry(&mut self) {
+        if let Some(viewer) = &mut self.btf_viewer {
+            viewer.selected = wrap_next(viewer.selected, viewer.entries.len());
+        }
+    }
+
+    /// Moves the BTF viewer selection up.
+    pub fn previous_btf_entry(&mut self) {
+        if let Some(viewer) = &mut self.btf_viewer {
             viewer.selected = wrap_previous(viewer.selected, viewer.entries.len());
         }
     }
@@ -419,6 +478,9 @@ impl App {
         self.render_footer(frame, chunks[2]);
         if self.map_viewer.is_some() {
             self.render_map_viewer(frame);
+        }
+        if self.btf_viewer.is_some() {
+            self.render_btf_viewer(frame);
         }
         if self.help_open {
             self.render_help(frame);
@@ -543,7 +605,7 @@ impl App {
             lines.push(Line::from(format!("Status: {message}")));
         } else {
             lines.push(Line::from(
-                "Keys: ? help | Tab/Shift-Tab focus | Enter open | v map viewer | s stats | b back | / filter | r refresh | q quit",
+                "Keys: ? help | Tab/Shift-Tab focus | Enter open | v map viewer | t BTF viewer | s stats | b back | / filter | r refresh | q quit",
             ));
         }
         frame.render_widget(
@@ -614,6 +676,44 @@ impl App {
                     Style::default()
                         .fg(Color::Black)
                         .bg(Color::Yellow)
+                        .add_modifier(Modifier::BOLD),
+                ),
+            area,
+            &mut state,
+        );
+    }
+
+    fn render_btf_viewer(&self, frame: &mut Frame<'_>) {
+        let Some(viewer) = &self.btf_viewer else {
+            return;
+        };
+
+        let area = centered_rect(85, 70, frame.area());
+        let items: Vec<_> = viewer
+            .entries
+            .iter()
+            .map(|entry| ListItem::new(entry.clone()))
+            .collect();
+        let title = format!("BTF Types | {} #{}", viewer.title, viewer.btf_id.0);
+        let mut state = ListState::default().with_selected(Some(viewer.selected));
+
+        frame.render_widget(Clear, area);
+        frame.render_stateful_widget(
+            List::new(items)
+                .block(
+                    Block::default()
+                        .borders(Borders::ALL)
+                        .title(title)
+                        .title_style(
+                            Style::default()
+                                .fg(Color::Magenta)
+                                .add_modifier(Modifier::BOLD),
+                        ),
+                )
+                .highlight_style(
+                    Style::default()
+                        .fg(Color::Black)
+                        .bg(Color::Magenta)
                         .add_modifier(Modifier::BOLD),
                 ),
             area,
@@ -954,6 +1054,7 @@ fn help_lines() -> Vec<Line<'static>> {
         Line::from("  Enter: activate selection"),
         Line::from("  b: back to previous entity"),
         Line::from("  v: open map entry viewer for selected map"),
+        Line::from("  t / D: open BTF type viewer for selected BTF"),
         Line::from("  s: toggle runtime stats sampling"),
         Line::from(""),
         Line::from("Filtering"),
@@ -1279,9 +1380,9 @@ mod tests {
     use std::os::fd::FromRawFd;
 
     use bpfui_core::{
-        Attachment, AttachmentId, AttachmentKind, BpfType, Collection, EntityId, Link, LinkId, Map,
-        MapEntries, MapEntry, MapEntryValue, MapId, Program, ProgramId, ProgramRuntimeStats,
-        RuntimeStatsGuard, Snapshot,
+        Attachment, AttachmentId, AttachmentKind, BpfType, BtfKind, BtfSummary, BtfTypeSummary,
+        Collection, EntityId, Link, LinkId, Map, MapEntries, MapEntry, MapEntryValue, MapId,
+        Program, ProgramId, ProgramRuntimeStats, RuntimeStatsGuard, Snapshot,
     };
 
     use super::{App, Focus};
@@ -1424,6 +1525,51 @@ mod tests {
         Err(bpfui_core::Error::Query("stats toggle failed".into()))
     }
 
+    fn sample_btf_summary() -> BtfSummary {
+        BtfSummary {
+            type_count: 3,
+            kind_counts: std::collections::BTreeMap::from([
+                (BtfKind::Func, 1),
+                (BtfKind::Struct, 1),
+                (BtfKind::Datasec, 1),
+            ]),
+            named_types: vec![
+                BtfTypeSummary {
+                    id: 1,
+                    kind: BtfKind::Func,
+                    name: Some("tproxy_sk_lookup".into()),
+                    display: "FUNC 1 tproxy_sk_lookup -> proto 18".into(),
+                },
+                BtfTypeSummary {
+                    id: 2,
+                    kind: BtfKind::Struct,
+                    name: Some("bpf_sk_lookup".into()),
+                    display: "STRUCT 2 bpf_sk_lookup size=72 members=10".into(),
+                },
+                BtfTypeSummary {
+                    id: 3,
+                    kind: BtfKind::Datasec,
+                    name: Some(".rodata".into()),
+                    display: "DATASEC 3 .rodata size=52 vars=7".into(),
+                },
+            ],
+            top_level_items: vec![
+                BtfTypeSummary {
+                    id: 1,
+                    kind: BtfKind::Func,
+                    name: Some("tproxy_sk_lookup".into()),
+                    display: "FUNC 1 tproxy_sk_lookup -> proto 18".into(),
+                },
+                BtfTypeSummary {
+                    id: 2,
+                    kind: BtfKind::Struct,
+                    name: Some("bpf_sk_lookup".into()),
+                    display: "STRUCT 2 bpf_sk_lookup size=72 members=10".into(),
+                },
+            ],
+        }
+    }
+
     #[test]
     fn focused_panel_title_is_marked_active() {
         assert_eq!(super::focus_title("Items", true), "Items [active]");
@@ -1481,28 +1627,7 @@ mod tests {
             is_kernel: false,
             owner_kind: bpfui_core::BtfOwnerKind::Program,
             owner_label: Some("xdp_ingress [prog]".into()),
-            summary: Some(bpfui_core::BtfSummary {
-                type_count: 2,
-                kind_counts: std::collections::BTreeMap::from([
-                    (bpfui_core::BtfKind::Func, 1),
-                    (bpfui_core::BtfKind::Struct, 1),
-                ]),
-                named_types: vec![
-                    bpfui_core::BtfTypeSummary {
-                        id: 1,
-                        kind: bpfui_core::BtfKind::Func,
-                        name: Some("tproxy_sk_lookup".into()),
-                        display: "FUNC 1 tproxy_sk_lookup -> proto 18".into(),
-                    },
-                    bpfui_core::BtfTypeSummary {
-                        id: 2,
-                        kind: bpfui_core::BtfKind::Struct,
-                        name: Some("bpf_sk_lookup".into()),
-                        display: "STRUCT 2 bpf_sk_lookup size=72 members=10".into(),
-                    },
-                ],
-                top_level_items: vec![],
-            }),
+            summary: Some(sample_btf_summary()),
             program_ids: vec![ProgramId(1)],
             map_ids: vec![],
         };
@@ -1520,29 +1645,29 @@ mod tests {
             is_kernel: false,
             owner_kind: bpfui_core::BtfOwnerKind::Map,
             owner_label: Some("stats [map]".into()),
-            summary: Some(bpfui_core::BtfSummary {
+            summary: Some(BtfSummary {
                 type_count: 3,
                 kind_counts: std::collections::BTreeMap::from([
-                    (bpfui_core::BtfKind::Struct, 1),
-                    (bpfui_core::BtfKind::Var, 1),
-                    (bpfui_core::BtfKind::Datasec, 1),
+                    (BtfKind::Struct, 1),
+                    (BtfKind::Var, 1),
+                    (BtfKind::Datasec, 1),
                 ]),
                 named_types: vec![
-                    bpfui_core::BtfTypeSummary {
+                    BtfTypeSummary {
                         id: 1,
-                        kind: bpfui_core::BtfKind::Struct,
+                        kind: BtfKind::Struct,
                         name: Some("config".into()),
                         display: String::new(),
                     },
-                    bpfui_core::BtfTypeSummary {
+                    BtfTypeSummary {
                         id: 2,
-                        kind: bpfui_core::BtfKind::Var,
+                        kind: BtfKind::Var,
                         name: Some("config_port".into()),
                         display: String::new(),
                     },
-                    bpfui_core::BtfTypeSummary {
+                    BtfTypeSummary {
                         id: 3,
-                        kind: bpfui_core::BtfKind::Datasec,
+                        kind: BtfKind::Datasec,
                         name: Some(".rodata".into()),
                         display: String::new(),
                     },
@@ -1566,6 +1691,52 @@ mod tests {
         assert!(detail
             .iter()
             .any(|line| line == "Named vars: config_port, .rodata"));
+    }
+
+    #[test]
+    fn btf_viewer_opens_for_selected_btf() {
+        let snapshot = Snapshot::from_parts(
+            vec![],
+            vec![],
+            vec![],
+            vec![bpfui_core::Btf {
+                id: bpfui_core::BtfId(10),
+                name: None,
+                size: Some(684),
+                is_kernel: false,
+                owner_kind: bpfui_core::BtfOwnerKind::Program,
+                owner_label: Some("xdp_ingress [prog]".into()),
+                summary: Some(sample_btf_summary()),
+                program_ids: vec![ProgramId(1)],
+                map_ids: vec![],
+            }],
+            vec![],
+        );
+        let mut app = App::with_map_entries_loader(
+            snapshot,
+            Collection::Btf,
+            String::new(),
+            None,
+            fake_map_entries_loader,
+            fake_runtime_stats_enabler,
+        );
+
+        app.open_btf_viewer();
+
+        assert!(app.btf_viewer_open());
+        assert_eq!(app.btf_viewer.as_ref().unwrap().entries.len(), 2);
+    }
+
+    #[test]
+    fn help_text_mentions_btf_viewer_shortcut() {
+        let help_lines = super::help_lines();
+        let help_text = help_lines
+            .iter()
+            .map(|line| line.to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        assert!(help_text.contains("t / D: open BTF type viewer"));
     }
 
     #[test]

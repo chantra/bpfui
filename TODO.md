@@ -51,5 +51,5 @@
 - [x] Add richer BTF ownership labels and detail metadata
 - [x] Add a native raw-BTF parser and summary model
 - [x] Surface parsed BTF summaries in the detail pane
-- [ ] Add a read-only BTF type dump overlay
+- [x] Add a read-only BTF type dump overlay
 - [ ] Document BTF browsing controls and behavior
