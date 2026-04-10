@@ -5,9 +5,9 @@
 use std::{collections::BTreeMap, time::Instant};
 
 use bpfui_core::{
-    derive_program_metrics, snapshot_program_runtime_stats, Attachment, Btf, BtfOwnerKind,
-    Collection, EntityId, Link, Map, MapEntries, MapEntry, MapEntryValue, MapId, Program,
-    ProgramId, ProgramMetrics, ProgramRuntimeStats, RuntimeStatsGuard, Snapshot,
+    derive_program_metrics, snapshot_program_runtime_stats, Attachment, Btf, BtfKind, BtfOwnerKind,
+    BtfTypeSummary, Collection, EntityId, Link, Map, MapEntries, MapEntry, MapEntryValue, MapId,
+    Program, ProgramId, ProgramMetrics, ProgramRuntimeStats, RuntimeStatsGuard, Snapshot,
 };
 use ratatui::{
     layout::Alignment,
@@ -1154,7 +1154,7 @@ fn link_detail_lines(link: &Link) -> Vec<Line<'static>> {
 }
 
 fn btf_detail_lines(btf: &Btf) -> Vec<Line<'static>> {
-    vec![
+    let mut lines = vec![
         Line::from(format!("Label: {}", btf_display_name(btf))),
         Line::from(format!("Raw name: {}", btf.name.as_deref().unwrap_or("-"))),
         Line::from(format!("ID: {}", btf.id.0)),
@@ -1172,7 +1172,80 @@ fn btf_detail_lines(btf: &Btf) -> Vec<Line<'static>> {
         )),
         Line::from(format!("Programs: {}", btf.program_ids.len())),
         Line::from(format!("Maps: {}", btf.map_ids.len())),
+    ];
+
+    if let Some(summary) = &btf.summary {
+        lines.push(Line::from(format!("Type count: {}", summary.type_count)));
+        lines.push(Line::from(format!(
+            "Kind breakdown: {}",
+            format_btf_kind_breakdown(summary)
+        )));
+        lines.extend(btf_preview_lines(summary));
+    } else {
+        lines.push(Line::from("Type count: -"));
+        lines.push(Line::from("Kind breakdown: -"));
+    }
+
+    lines
+}
+
+fn format_btf_kind_breakdown(summary: &bpfui_core::BtfSummary) -> String {
+    let priority = [
+        BtfKind::Func,
+        BtfKind::Struct,
+        BtfKind::Union,
+        BtfKind::Typedef,
+        BtfKind::Var,
+        BtfKind::Datasec,
+        BtfKind::Enum,
+        BtfKind::DeclTag,
+        BtfKind::TypeTag,
+    ];
+
+    let mut parts = Vec::new();
+    for kind in priority {
+        if let Some(count) = summary.kind_counts.get(&kind) {
+            parts.push(format!("{kind}: {count}"));
+        }
+    }
+    if parts.is_empty() {
+        "-".into()
+    } else {
+        parts.join(", ")
+    }
+}
+
+fn btf_preview_lines(summary: &bpfui_core::BtfSummary) -> Vec<Line<'static>> {
+    let functions = preview_names(summary, &[BtfKind::Func]);
+    let data = preview_names(summary, &[BtfKind::Struct, BtfKind::Union]);
+    let vars = preview_names(summary, &[BtfKind::Var, BtfKind::Datasec]);
+    vec![
+        Line::from(format!("Named funcs: {}", format_preview_group(&functions))),
+        Line::from(format!("Named types: {}", format_preview_group(&data))),
+        Line::from(format!("Named vars: {}", format_preview_group(&vars))),
     ]
+}
+
+fn preview_names(summary: &bpfui_core::BtfSummary, kinds: &[BtfKind]) -> Vec<String> {
+    summary
+        .named_types
+        .iter()
+        .filter(|item| kinds.contains(&item.kind))
+        .take(3)
+        .map(preview_label)
+        .collect()
+}
+
+fn preview_label(item: &BtfTypeSummary) -> String {
+    item.name.clone().unwrap_or_else(|| format!("#{}", item.id))
+}
+
+fn format_preview_group(items: &[String]) -> String {
+    if items.is_empty() {
+        "-".into()
+    } else {
+        items.join(", ")
+    }
 }
 
 fn attachment_detail_lines(attachment: &Attachment) -> Vec<Line<'static>> {
@@ -1408,13 +1481,91 @@ mod tests {
             is_kernel: false,
             owner_kind: bpfui_core::BtfOwnerKind::Program,
             owner_label: Some("xdp_ingress [prog]".into()),
-            summary: None,
+            summary: Some(bpfui_core::BtfSummary {
+                type_count: 2,
+                kind_counts: std::collections::BTreeMap::from([
+                    (bpfui_core::BtfKind::Func, 1),
+                    (bpfui_core::BtfKind::Struct, 1),
+                ]),
+                named_types: vec![
+                    bpfui_core::BtfTypeSummary {
+                        id: 1,
+                        kind: bpfui_core::BtfKind::Func,
+                        name: Some("tproxy_sk_lookup".into()),
+                        display: "FUNC 1 tproxy_sk_lookup -> proto 18".into(),
+                    },
+                    bpfui_core::BtfTypeSummary {
+                        id: 2,
+                        kind: bpfui_core::BtfKind::Struct,
+                        name: Some("bpf_sk_lookup".into()),
+                        display: "STRUCT 2 bpf_sk_lookup size=72 members=10".into(),
+                    },
+                ],
+                top_level_items: vec![],
+            }),
             program_ids: vec![ProgramId(1)],
             map_ids: vec![],
         };
 
         assert_eq!(super::btf_display_name(&btf), "xdp_ingress [prog]");
         assert_eq!(super::btf_label(&btf), "xdp_ingress [prog] [prog BTF] #10");
+    }
+
+    #[test]
+    fn btf_detail_lines_include_summary_counts_and_previews() {
+        let btf = bpfui_core::Btf {
+            id: bpfui_core::BtfId(8),
+            name: None,
+            size: Some(724),
+            is_kernel: false,
+            owner_kind: bpfui_core::BtfOwnerKind::Map,
+            owner_label: Some("stats [map]".into()),
+            summary: Some(bpfui_core::BtfSummary {
+                type_count: 3,
+                kind_counts: std::collections::BTreeMap::from([
+                    (bpfui_core::BtfKind::Struct, 1),
+                    (bpfui_core::BtfKind::Var, 1),
+                    (bpfui_core::BtfKind::Datasec, 1),
+                ]),
+                named_types: vec![
+                    bpfui_core::BtfTypeSummary {
+                        id: 1,
+                        kind: bpfui_core::BtfKind::Struct,
+                        name: Some("config".into()),
+                        display: String::new(),
+                    },
+                    bpfui_core::BtfTypeSummary {
+                        id: 2,
+                        kind: bpfui_core::BtfKind::Var,
+                        name: Some("config_port".into()),
+                        display: String::new(),
+                    },
+                    bpfui_core::BtfTypeSummary {
+                        id: 3,
+                        kind: bpfui_core::BtfKind::Datasec,
+                        name: Some(".rodata".into()),
+                        display: String::new(),
+                    },
+                ],
+                top_level_items: vec![],
+            }),
+            program_ids: vec![],
+            map_ids: vec![MapId(2)],
+        };
+
+        let detail = super::btf_detail_lines(&btf)
+            .into_iter()
+            .map(|line| line.to_string())
+            .collect::<Vec<_>>();
+
+        assert!(detail.iter().any(|line| line == "Type count: 3"));
+        assert!(detail
+            .iter()
+            .any(|line| line.contains("STRUCT: 1") && line.contains("VAR: 1")));
+        assert!(detail.iter().any(|line| line == "Named types: config"));
+        assert!(detail
+            .iter()
+            .any(|line| line == "Named vars: config_port, .rodata"));
     }
 
     #[test]
