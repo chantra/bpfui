@@ -10,8 +10,8 @@ use libbpf_rs::{
 };
 
 use crate::{
-    Attachment, AttachmentId, AttachmentKind, BpfType, Btf, BtfId, Link, LinkId, Map, MapId,
-    Program, ProgramId, ProgramRuntimeStats, Snapshot,
+    Attachment, AttachmentId, AttachmentKind, BpfType, Btf, BtfId, BtfOwnerKind, Link, LinkId, Map,
+    MapId, Program, ProgramId, ProgramRuntimeStats, Snapshot,
 };
 
 /// Loads a fully resolved snapshot from the running Linux system.
@@ -111,6 +111,12 @@ fn btf_from_info(info: libbpf_rs::query::BtfInfo) -> Btf {
         name: (!name.is_empty()).then_some(name.clone()),
         size: Some(info.btf.len() as u32),
         is_kernel: name == "vmlinux",
+        owner_kind: if name == "vmlinux" {
+            BtfOwnerKind::Kernel
+        } else {
+            BtfOwnerKind::Unreferenced
+        },
+        owner_label: None,
         program_ids: Vec::new(),
         map_ids: Vec::new(),
     }

@@ -15,8 +15,8 @@ mod stats;
 pub use error::{Error, Result};
 pub use map_entries::{MapEntries, MapEntry, MapEntryValue};
 pub use model::{
-    Attachment, AttachmentId, AttachmentKind, BpfType, Btf, BtfId, EntityId, Link, LinkId, Map,
-    MapId, Program, ProgramId,
+    Attachment, AttachmentId, AttachmentKind, BpfType, Btf, BtfId, BtfOwnerKind, EntityId, Link,
+    LinkId, Map, MapId, Program, ProgramId,
 };
 pub use snapshot::{Collection, Snapshot};
 pub use stats::{

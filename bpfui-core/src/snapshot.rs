@@ -3,8 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{
-    Attachment, AttachmentId, Btf, BtfId, EntityId, Link, LinkId, Map, MapId, Program, ProgramId,
-    Result,
+    Attachment, AttachmentId, Btf, BtfId, BtfOwnerKind, EntityId, Link, LinkId, Map, MapId,
+    Program, ProgramId, Result,
 };
 
 /// A top-level collection displayed by the UI.
@@ -266,6 +266,25 @@ impl Snapshot {
             }
         }
 
+        let btf_updates: Vec<_> = self
+            .btf
+            .values()
+            .map(|btf| {
+                (
+                    btf.id,
+                    classify_btf_owner(btf),
+                    describe_btf_owner(btf, &self.programs, &self.maps),
+                )
+            })
+            .collect();
+
+        for (btf_id, owner_kind, owner_label) in btf_updates {
+            if let Some(btf) = self.btf.get_mut(&btf_id) {
+                btf.owner_kind = owner_kind;
+                btf.owner_label = owner_label;
+            }
+        }
+
         let attachment_refs: Vec<_> = self
             .attachments
             .values()
@@ -306,11 +325,53 @@ where
     items.retain(|item| set.insert(*item));
 }
 
+fn classify_btf_owner(btf: &Btf) -> BtfOwnerKind {
+    if btf.is_kernel {
+        BtfOwnerKind::Kernel
+    } else if !btf.program_ids.is_empty() && !btf.map_ids.is_empty() {
+        BtfOwnerKind::Mixed
+    } else if !btf.program_ids.is_empty() {
+        BtfOwnerKind::Program
+    } else if !btf.map_ids.is_empty() {
+        BtfOwnerKind::Map
+    } else {
+        BtfOwnerKind::Unreferenced
+    }
+}
+
+fn describe_btf_owner(
+    btf: &Btf,
+    programs: &BTreeMap<ProgramId, Program>,
+    maps: &BTreeMap<MapId, Map>,
+) -> Option<String> {
+    match classify_btf_owner(btf) {
+        BtfOwnerKind::Kernel => Some("vmlinux".into()),
+        BtfOwnerKind::Program if btf.program_ids.len() == 1 => btf
+            .program_ids
+            .first()
+            .and_then(|id| programs.get(id))
+            .map(|program| format!("{} [prog]", program.name)),
+        BtfOwnerKind::Program => Some(format!("{} programs", btf.program_ids.len())),
+        BtfOwnerKind::Map if btf.map_ids.len() == 1 => btf
+            .map_ids
+            .first()
+            .and_then(|id| maps.get(id))
+            .map(|map| format!("{} [map]", map.name)),
+        BtfOwnerKind::Map => Some(format!("{} maps", btf.map_ids.len())),
+        BtfOwnerKind::Mixed => Some(format!(
+            "{} programs, {} maps",
+            btf.program_ids.len(),
+            btf.map_ids.len()
+        )),
+        BtfOwnerKind::Unreferenced => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::{
-        Attachment, AttachmentId, AttachmentKind, BpfType, Btf, BtfId, EntityId, Link, LinkId, Map,
-        MapId, Program, ProgramId,
+        Attachment, AttachmentId, AttachmentKind, BpfType, Btf, BtfId, BtfOwnerKind, EntityId,
+        Link, LinkId, Map, MapId, Program, ProgramId,
     };
 
     use super::{Collection, Snapshot};
@@ -357,6 +418,8 @@ mod tests {
                 name: Some("vmlinux".into()),
                 size: Some(4096),
                 is_kernel: true,
+                owner_kind: BtfOwnerKind::Kernel,
+                owner_label: Some("vmlinux".into()),
                 program_ids: vec![],
                 map_ids: vec![],
             }],
@@ -381,6 +444,8 @@ mod tests {
         let btf = snapshot.btf_object(BtfId(7)).unwrap();
         assert_eq!(btf.program_ids, vec![ProgramId(10)]);
         assert_eq!(btf.map_ids, vec![MapId(1)]);
+        assert_eq!(btf.owner_kind, BtfOwnerKind::Kernel);
+        assert_eq!(btf.owner_label.as_deref(), Some("vmlinux"));
     }
 
     #[test]
@@ -393,6 +458,43 @@ mod tests {
             .is_empty());
         assert!(snapshot.programs().is_empty());
         assert!(snapshot.maps().is_empty());
+    }
+
+    #[test]
+    fn snapshot_derives_owner_labels_for_anonymous_btf() {
+        let snapshot = Snapshot::from_parts(
+            vec![Program {
+                id: ProgramId(1),
+                name: "xdp_demo".into(),
+                kind: BpfType("xdp".into()),
+                attach_type: None,
+                tag: None,
+                owner_uid: None,
+                btf_id: Some(BtfId(20)),
+                pin_path: None,
+                runtime_stats: None,
+                map_ids: vec![],
+                link_ids: vec![],
+                attachment_ids: vec![],
+            }],
+            vec![],
+            vec![],
+            vec![Btf {
+                id: BtfId(20),
+                name: None,
+                size: Some(128),
+                is_kernel: false,
+                owner_kind: BtfOwnerKind::Unreferenced,
+                owner_label: None,
+                program_ids: vec![],
+                map_ids: vec![],
+            }],
+            vec![],
+        );
+
+        let btf = snapshot.btf_object(BtfId(20)).unwrap();
+        assert_eq!(btf.owner_kind, BtfOwnerKind::Program);
+        assert_eq!(btf.owner_label.as_deref(), Some("xdp_demo [prog]"));
     }
 
     #[test]

@@ -131,10 +131,41 @@ pub struct Btf {
     pub size: Option<u32>,
     /// Whether this is the kernel BTF object.
     pub is_kernel: bool,
+    /// Ownership classification for this BTF object.
+    pub owner_kind: BtfOwnerKind,
+    /// Best-effort synthetic owner label for anonymous BTF objects.
+    pub owner_label: Option<String>,
     /// Programs that reference this BTF object.
     pub program_ids: Vec<ProgramId>,
     /// Maps that reference this BTF object.
     pub map_ids: Vec<MapId>,
+}
+
+/// Best-effort ownership classification for a BTF object.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum BtfOwnerKind {
+    /// The kernel `vmlinux` BTF object.
+    Kernel,
+    /// Owned by one or more programs only.
+    Program,
+    /// Owned by one or more maps only.
+    Map,
+    /// Referenced by both programs and maps.
+    Mixed,
+    /// Not currently referenced by any known object.
+    Unreferenced,
+}
+
+impl fmt::Display for BtfOwnerKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Kernel => write!(f, "kernel"),
+            Self::Program => write!(f, "program-owned"),
+            Self::Map => write!(f, "map-owned"),
+            Self::Mixed => write!(f, "mixed"),
+            Self::Unreferenced => write!(f, "unreferenced"),
+        }
+    }
 }
 
 /// Coarse-grained attachment categories used by the TUI.

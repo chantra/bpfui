@@ -5,9 +5,9 @@
 use std::{collections::BTreeMap, time::Instant};
 
 use bpfui_core::{
-    derive_program_metrics, snapshot_program_runtime_stats, Attachment, Btf, Collection, EntityId,
-    Link, Map, MapEntries, MapEntry, MapEntryValue, MapId, Program, ProgramId, ProgramMetrics,
-    ProgramRuntimeStats, RuntimeStatsGuard, Snapshot,
+    derive_program_metrics, snapshot_program_runtime_stats, Attachment, Btf, BtfOwnerKind,
+    Collection, EntityId, Link, Map, MapEntries, MapEntry, MapEntryValue, MapId, Program,
+    ProgramId, ProgramMetrics, ProgramRuntimeStats, RuntimeStatsGuard, Snapshot,
 };
 use ratatui::{
     layout::Alignment,
@@ -997,7 +997,13 @@ fn link_label(link: &Link) -> String {
 }
 
 fn btf_label(btf: &Btf) -> String {
-    format!("{} [btf] #{}", btf_display_name(btf), btf.id.0)
+    match btf.owner_kind {
+        BtfOwnerKind::Kernel => format!("{} [btf] #{}", btf_display_name(btf), btf.id.0),
+        BtfOwnerKind::Program => format!("{} [prog BTF] #{}", btf_display_name(btf), btf.id.0),
+        BtfOwnerKind::Map => format!("{} [map BTF] #{}", btf_display_name(btf), btf.id.0),
+        BtfOwnerKind::Mixed => format!("{} [shared BTF] #{}", btf_display_name(btf), btf.id.0),
+        BtfOwnerKind::Unreferenced => format!("{} [btf] #{}", btf_display_name(btf), btf.id.0),
+    }
 }
 
 fn btf_display_name(btf: &Btf) -> String {
@@ -1007,6 +1013,8 @@ fn btf_display_name(btf: &Btf) -> String {
 
     if btf.is_kernel {
         "vmlinux".to_string()
+    } else if let Some(owner_label) = btf.owner_label.as_deref() {
+        owner_label.to_string()
     } else if let Some(size) = btf.size {
         format!("anonymous ({size} bytes)")
     } else {
@@ -1157,6 +1165,11 @@ fn btf_detail_lines(btf: &Btf) -> Vec<Line<'static>> {
                 .unwrap_or_else(|| "-".into())
         )),
         Line::from(format!("Kernel BTF: {}", btf.is_kernel)),
+        Line::from(format!("Owner kind: {}", btf.owner_kind)),
+        Line::from(format!(
+            "Owner label: {}",
+            btf.owner_label.as_deref().unwrap_or("-")
+        )),
         Line::from(format!("Programs: {}", btf.program_ids.len())),
         Line::from(format!("Maps: {}", btf.map_ids.len())),
     ]
@@ -1361,6 +1374,8 @@ mod tests {
             name: None,
             size: Some(2048),
             is_kernel: false,
+            owner_kind: bpfui_core::BtfOwnerKind::Unreferenced,
+            owner_label: None,
             program_ids: vec![],
             map_ids: vec![],
         };
@@ -1369,6 +1384,8 @@ mod tests {
             name: None,
             size: Some(4096),
             is_kernel: true,
+            owner_kind: bpfui_core::BtfOwnerKind::Kernel,
+            owner_label: Some("vmlinux".into()),
             program_ids: vec![],
             map_ids: vec![],
         };
@@ -1378,6 +1395,23 @@ mod tests {
             "anonymous (2048 bytes)"
         );
         assert_eq!(super::btf_display_name(&kernel), "vmlinux");
+    }
+
+    #[test]
+    fn program_owned_btf_entries_get_owner_based_labels() {
+        let btf = bpfui_core::Btf {
+            id: bpfui_core::BtfId(10),
+            name: None,
+            size: Some(684),
+            is_kernel: false,
+            owner_kind: bpfui_core::BtfOwnerKind::Program,
+            owner_label: Some("xdp_ingress [prog]".into()),
+            program_ids: vec![ProgramId(1)],
+            map_ids: vec![],
+        };
+
+        assert_eq!(super::btf_display_name(&btf), "xdp_ingress [prog]");
+        assert_eq!(super::btf_label(&btf), "xdp_ingress [prog] [prog BTF] #10");
     }
 
     #[test]

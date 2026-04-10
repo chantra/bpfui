@@ -48,7 +48,7 @@
 
 ## BTF Browsing
 
-- [ ] Add richer BTF ownership labels and detail metadata
+- [x] Add richer BTF ownership labels and detail metadata
 - [ ] Add a native raw-BTF parser and summary model
 - [ ] Surface parsed BTF summaries in the detail pane
 - [ ] Add a read-only BTF type dump overlay
