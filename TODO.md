@@ -60,3 +60,11 @@
 - [x] Add dependency-aware C declaration rendering
 - [x] Add a read-only BTF C-view overlay
 - [x] Document BTF C-view controls and behavior
+
+## Map Decoding
+
+- [ ] Extend maps with BTF key/value metadata
+- [ ] Add decoded map entry tree types and BTF-aware decoding
+- [ ] Handle high-value special map families like `lpm_trie` and `prog_array`
+- [ ] Add a raw/decoded toggle in the map viewer
+- [ ] Document decoded map browsing behavior
