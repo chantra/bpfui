@@ -68,3 +68,10 @@
 - [x] Handle high-value special map families like `lpm_trie` and `prog_array`
 - [x] Add a raw/decoded toggle in the map viewer
 - [x] Document decoded map browsing behavior
+
+## Datasec Map Decoding
+
+- [ ] Add decoded `DATASEC` section nodes for `.rodata`, `.data`, and `.bss`
+- [ ] Add decoded `VAR` handling with named variable rendering
+- [ ] Render datasec-backed map values clearly in the TUI
+- [ ] Document datasec/global-data map decoding behavior
