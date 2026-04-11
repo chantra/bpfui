@@ -209,6 +209,28 @@ fn handle_key(app: &mut App, code: KeyCode, modifiers: KeyModifiers) -> bool {
         };
     }
 
+    if app.btf_c_viewer_open() {
+        return match code {
+            KeyCode::Char('?') => {
+                app.toggle_help();
+                false
+            }
+            KeyCode::Char('c') | KeyCode::Esc | KeyCode::Char('q') => {
+                app.close_btf_c_viewer();
+                false
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                app.next_btf_c_line();
+                false
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                app.previous_btf_c_line();
+                false
+            }
+            _ => false,
+        };
+    }
+
     match code {
         KeyCode::Char('q') => true,
         KeyCode::Char('?') => {
@@ -237,6 +259,10 @@ fn handle_key(app: &mut App, code: KeyCode, modifiers: KeyModifiers) -> bool {
         }
         KeyCode::Char('t') | KeyCode::Char('D') => {
             app.open_btf_viewer();
+            false
+        }
+        KeyCode::Char('c') => {
+            app.open_btf_c_viewer();
             false
         }
         KeyCode::Char('s') => {

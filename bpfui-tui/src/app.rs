@@ -5,9 +5,10 @@
 use std::{collections::BTreeMap, time::Instant};
 
 use bpfui_core::{
-    derive_program_metrics, snapshot_program_runtime_stats, Attachment, Btf, BtfKind, BtfOwnerKind,
-    BtfTypeSummary, Collection, EntityId, Link, Map, MapEntries, MapEntry, MapEntryValue, MapId,
-    Program, ProgramId, ProgramMetrics, ProgramRuntimeStats, RuntimeStatsGuard, Snapshot,
+    derive_program_metrics, render_btf_c_declarations, snapshot_program_runtime_stats, Attachment,
+    Btf, BtfKind, BtfOwnerKind, BtfRenderRoot, BtfTypeSummary, Collection, EntityId, Link, Map,
+    MapEntries, MapEntry, MapEntryValue, MapId, Program, ProgramId, ProgramMetrics,
+    ProgramRuntimeStats, RuntimeStatsGuard, Snapshot,
 };
 use ratatui::{
     layout::Alignment,
@@ -46,6 +47,7 @@ pub struct App {
     help_open: bool,
     map_viewer: Option<MapViewer>,
     btf_viewer: Option<BtfViewer>,
+    btf_c_viewer: Option<BtfCViewer>,
     stats_enabled: bool,
     runtime_stats_guard: Option<RuntimeStatsGuard>,
     previous_program_stats: BTreeMap<ProgramId, ProgramRuntimeStats>,
@@ -71,6 +73,14 @@ struct BtfViewer {
     title: String,
     entries: Vec<String>,
     selected: usize,
+}
+
+#[derive(Clone, Debug)]
+struct BtfCViewer {
+    btf_id: bpfui_core::BtfId,
+    title: String,
+    lines: Vec<String>,
+    scroll: usize,
 }
 
 impl App {
@@ -115,6 +125,7 @@ impl App {
             help_open: false,
             map_viewer: None,
             btf_viewer: None,
+            btf_c_viewer: None,
             stats_enabled: false,
             runtime_stats_guard: None,
             previous_program_stats: BTreeMap::new(),
@@ -164,6 +175,11 @@ impl App {
     /// Returns whether the BTF viewer overlay is visible.
     pub fn btf_viewer_open(&self) -> bool {
         self.btf_viewer.is_some()
+    }
+
+    /// Returns whether the BTF C-view overlay is visible.
+    pub fn btf_c_viewer_open(&self) -> bool {
+        self.btf_c_viewer.is_some()
     }
 
     /// Returns whether runtime stats sampling is enabled.
@@ -365,11 +381,42 @@ impl App {
                 .collect(),
             selected: 0,
         });
+        self.btf_c_viewer = None;
     }
 
     /// Closes the BTF viewer overlay.
     pub fn close_btf_viewer(&mut self) {
         self.btf_viewer = None;
+    }
+
+    /// Opens a C-like declaration viewer for the selected BTF object if one is selected.
+    pub fn open_btf_c_viewer(&mut self) {
+        let Some(EntityId::Btf(btf_id)) = self.selected_entity() else {
+            return;
+        };
+        let Some(btf) = self.snapshot.btf_object(btf_id) else {
+            return;
+        };
+
+        match render_btf_c_declarations(btf, BtfRenderRoot::AutoPrimary) {
+            Ok(lines) => {
+                self.btf_c_viewer = Some(BtfCViewer {
+                    btf_id,
+                    title: btf_display_name(btf),
+                    lines,
+                    scroll: 0,
+                });
+                self.btf_viewer = None;
+            }
+            Err(error) => {
+                self.error_message = Some(error.to_string());
+            }
+        }
+    }
+
+    /// Closes the BTF C-view overlay.
+    pub fn close_btf_c_viewer(&mut self) {
+        self.btf_c_viewer = None;
     }
 
     /// Moves the map viewer selection down.
@@ -397,6 +444,23 @@ impl App {
     pub fn previous_btf_entry(&mut self) {
         if let Some(viewer) = &mut self.btf_viewer {
             viewer.selected = wrap_previous(viewer.selected, viewer.entries.len());
+        }
+    }
+
+    /// Scrolls the BTF C-view down by one line.
+    pub fn next_btf_c_line(&mut self) {
+        if let Some(viewer) = &mut self.btf_c_viewer {
+            viewer.scroll = viewer
+                .scroll
+                .saturating_add(1)
+                .min(viewer.lines.len().saturating_sub(1));
+        }
+    }
+
+    /// Scrolls the BTF C-view up by one line.
+    pub fn previous_btf_c_line(&mut self) {
+        if let Some(viewer) = &mut self.btf_c_viewer {
+            viewer.scroll = viewer.scroll.saturating_sub(1);
         }
     }
 
@@ -481,6 +545,9 @@ impl App {
         }
         if self.btf_viewer.is_some() {
             self.render_btf_viewer(frame);
+        }
+        if self.btf_c_viewer.is_some() {
+            self.render_btf_c_viewer(frame);
         }
         if self.help_open {
             self.render_help(frame);
@@ -605,7 +672,7 @@ impl App {
             lines.push(Line::from(format!("Status: {message}")));
         } else {
             lines.push(Line::from(
-                "Keys: ? help | Tab/Shift-Tab focus | Enter open | v map viewer | t BTF viewer | s stats | b back | / filter | r refresh | q quit",
+                "Keys: ? help | Tab/Shift-Tab focus | Enter open | v map viewer | t BTF viewer | c BTF C view | s stats | b back | / filter | r refresh | q quit",
             ));
         }
         frame.render_widget(
@@ -718,6 +785,40 @@ impl App {
                 ),
             area,
             &mut state,
+        );
+    }
+
+    fn render_btf_c_viewer(&self, frame: &mut Frame<'_>) {
+        let Some(viewer) = &self.btf_c_viewer else {
+            return;
+        };
+
+        let area = centered_rect(85, 70, frame.area());
+        let title = format!("BTF C View | {} #{}", viewer.title, viewer.btf_id.0);
+
+        frame.render_widget(Clear, area);
+        frame.render_widget(
+            Paragraph::new(Text::from(
+                viewer
+                    .lines
+                    .iter()
+                    .cloned()
+                    .map(Line::from)
+                    .collect::<Vec<_>>(),
+            ))
+            .block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .title(title)
+                    .title_style(
+                        Style::default()
+                            .fg(Color::Green)
+                            .add_modifier(Modifier::BOLD),
+                    ),
+            )
+            .wrap(Wrap { trim: false })
+            .scroll((viewer.scroll as u16, 0)),
+            area,
         );
     }
 
@@ -1055,6 +1156,7 @@ fn help_lines() -> Vec<Line<'static>> {
         Line::from("  b: back to previous entity"),
         Line::from("  v: open map entry viewer for selected map"),
         Line::from("  t / D: open BTF type viewer for selected BTF"),
+        Line::from("  c: open BTF C view for selected BTF"),
         Line::from("  s: toggle runtime stats sampling"),
         Line::from(""),
         Line::from("Filtering"),
@@ -1380,7 +1482,8 @@ mod tests {
     use std::os::fd::FromRawFd;
 
     use bpfui_core::{
-        Attachment, AttachmentId, AttachmentKind, BpfType, BtfKind, BtfSummary, BtfTypeSummary,
+        Attachment, AttachmentId, AttachmentKind, BpfType, BtfComposite, BtfFunc, BtfFuncProto,
+        BtfInt, BtfKind, BtfMember, BtfSummary, BtfType, BtfTypeData, BtfTypeIdRef, BtfTypeSummary,
         Collection, EntityId, Link, LinkId, Map, MapEntries, MapEntry, MapEntryValue, MapId,
         Program, ProgramId, ProgramRuntimeStats, RuntimeStatsGuard, Snapshot,
     };
@@ -1570,6 +1673,62 @@ mod tests {
         }
     }
 
+    fn sample_btf_parsed_types() -> Vec<BtfType> {
+        vec![
+            BtfType {
+                id: 1,
+                kind: BtfKind::Int,
+                name: Some("int".into()),
+                data: BtfTypeData::Int(BtfInt {
+                    size: 4,
+                    bits_offset: 0,
+                    nr_bits: 32,
+                    encoding: 1,
+                }),
+            },
+            BtfType {
+                id: 2,
+                kind: BtfKind::Struct,
+                name: Some("foo".into()),
+                data: BtfTypeData::Struct(BtfComposite {
+                    size: 4,
+                    members: vec![BtfMember {
+                        name: Some("field".into()),
+                        type_id: 1,
+                        bits_offset: 0,
+                    }],
+                }),
+            },
+            BtfType {
+                id: 3,
+                kind: BtfKind::Ptr,
+                name: None,
+                data: BtfTypeData::Ptr(BtfTypeIdRef { type_id: 2 }),
+            },
+            BtfType {
+                id: 4,
+                kind: BtfKind::FuncProto,
+                name: None,
+                data: BtfTypeData::FuncProto(BtfFuncProto {
+                    ret_type_id: 1,
+                    params: vec![bpfui_core::BtfParam {
+                        name: Some("ctx".into()),
+                        type_id: 3,
+                    }],
+                }),
+            },
+            BtfType {
+                id: 5,
+                kind: BtfKind::Func,
+                name: Some("demo_fn".into()),
+                data: BtfTypeData::Func(BtfFunc {
+                    proto_type_id: 4,
+                    linkage: 1,
+                }),
+            },
+        ]
+    }
+
     #[test]
     fn focused_panel_title_is_marked_active() {
         assert_eq!(super::focus_title("Items", true), "Items [active]");
@@ -1733,6 +1892,44 @@ mod tests {
     }
 
     #[test]
+    fn btf_c_viewer_opens_for_selected_btf() {
+        let parsed_types = sample_btf_parsed_types();
+        let snapshot = Snapshot::from_parts(
+            vec![],
+            vec![],
+            vec![],
+            vec![bpfui_core::Btf {
+                id: bpfui_core::BtfId(16),
+                name: None,
+                size: Some(128),
+                is_kernel: false,
+                owner_kind: bpfui_core::BtfOwnerKind::Program,
+                owner_label: Some("demo [prog]".into()),
+                summary: Some(sample_btf_summary()),
+                parsed_types: Some(parsed_types),
+                program_ids: vec![ProgramId(1)],
+                map_ids: vec![],
+            }],
+            vec![],
+        );
+        let mut app = App::with_map_entries_loader(
+            snapshot,
+            Collection::Btf,
+            String::new(),
+            None,
+            fake_map_entries_loader,
+            fake_runtime_stats_enabler,
+        );
+
+        app.open_btf_c_viewer();
+
+        assert!(app.btf_c_viewer_open());
+        let output = app.btf_c_viewer.as_ref().unwrap().lines.join("\n");
+        assert!(output.contains("struct foo {"));
+        assert!(output.contains("int demo_fn(struct foo *ctx);"));
+    }
+
+    #[test]
     fn help_text_mentions_btf_viewer_shortcut() {
         let help_lines = super::help_lines();
         let help_text = help_lines
@@ -1742,6 +1939,7 @@ mod tests {
             .join("\n");
 
         assert!(help_text.contains("t / D: open BTF type viewer"));
+        assert!(help_text.contains("c: open BTF C view"));
     }
 
     #[test]
