@@ -80,6 +80,8 @@ fn map_from_info(info: libbpf_rs::query::MapInfo) -> Map {
         max_entries: info.max_entries,
         flags: info.map_flags,
         btf_id: non_zero_btf_id(info.btf_id),
+        btf_key_type_id: non_zero_u32(info.btf_key_type_id),
+        btf_value_type_id: non_zero_u32(info.btf_value_type_id),
         pin_path: None,
         program_ids: Vec::new(),
     }
@@ -236,6 +238,10 @@ fn non_zero_btf_id(id: u32) -> Option<BtfId> {
     (id != 0).then_some(BtfId(id))
 }
 
+fn non_zero_u32(value: u32) -> Option<u32> {
+    (value != 0).then_some(value)
+}
+
 fn attachment_from_kind(kind: &str) -> (AttachmentKind, String) {
     if kind.contains("cgroup") {
         (AttachmentKind::Cgroup, "cgroup attachment".into())
@@ -380,6 +386,8 @@ mod tests {
             max_entries: 16,
             flags: 0,
             btf_id: None,
+            btf_key_type_id: None,
+            btf_value_type_id: None,
             pin_path: None,
             program_ids: vec![],
         }];

@@ -8,6 +8,7 @@ compile_error!("bpfui-core only supports Linux hosts and targets");
 mod btf;
 mod error;
 mod linux;
+mod map_decode;
 mod map_entries;
 mod model;
 mod snapshot;
@@ -20,6 +21,10 @@ pub use btf::{
     BtfRenderRoot, BtfSummary, BtfType, BtfTypeData, BtfTypeIdRef, BtfTypeSummary, BtfVar,
 };
 pub use error::{Error, Result};
+pub use map_decode::{
+    DecodedArray, DecodedBytes, DecodedComposite, DecodedEnum, DecodedField, DecodedMapEntries,
+    DecodedMapEntry, DecodedPointer, DecodedScalar, DecodedValue,
+};
 pub use map_entries::{MapEntries, MapEntry, MapEntryValue};
 pub use model::{
     Attachment, AttachmentId, AttachmentKind, BpfType, Btf, BtfId, BtfOwnerKind, EntityId, Link,

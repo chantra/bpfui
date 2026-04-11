@@ -97,6 +97,10 @@ pub struct Map {
     pub flags: u32,
     /// BTF object describing the map.
     pub btf_id: Option<BtfId>,
+    /// BTF type id describing map keys when available.
+    pub btf_key_type_id: Option<u32>,
+    /// BTF type id describing map values when available.
+    pub btf_value_type_id: Option<u32>,
     /// Best-effort bpffs pin path for this map.
     pub pin_path: Option<String>,
     /// Programs associated with the map.
