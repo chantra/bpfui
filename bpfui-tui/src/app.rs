@@ -419,6 +419,21 @@ impl App {
         self.btf_c_viewer = None;
     }
 
+    /// Re-renders the open BTF C-view for the current selection.
+    pub fn refresh_btf_c_viewer(&mut self) {
+        if self.btf_c_viewer.is_some() {
+            let scroll = self
+                .btf_c_viewer
+                .as_ref()
+                .map(|viewer| viewer.scroll)
+                .unwrap_or(0);
+            self.open_btf_c_viewer();
+            if let Some(viewer) = &mut self.btf_c_viewer {
+                viewer.scroll = scroll.min(viewer.lines.len().saturating_sub(1));
+            }
+        }
+    }
+
     /// Moves the map viewer selection down.
     pub fn next_map_entry(&mut self) {
         if let Some(viewer) = &mut self.map_viewer {
@@ -816,7 +831,6 @@ impl App {
                             .add_modifier(Modifier::BOLD),
                     ),
             )
-            .wrap(Wrap { trim: false })
             .scroll((viewer.scroll as u16, 0)),
             area,
         );
@@ -1157,6 +1171,7 @@ fn help_lines() -> Vec<Line<'static>> {
         Line::from("  v: open map entry viewer for selected map"),
         Line::from("  t / D: open BTF type viewer for selected BTF"),
         Line::from("  c: open BTF C view for selected BTF"),
+        Line::from("  r: refresh the snapshot or rerender the active overlay"),
         Line::from("  s: toggle runtime stats sampling"),
         Line::from(""),
         Line::from("Filtering"),
@@ -1164,7 +1179,6 @@ fn help_lines() -> Vec<Line<'static>> {
         Line::from("  Esc: leave filter or close help"),
         Line::from(""),
         Line::from("General"),
-        Line::from("  r: refresh snapshot"),
         Line::from("  ?: toggle help"),
         Line::from("  q: quit"),
     ]
@@ -1930,6 +1944,44 @@ mod tests {
     }
 
     #[test]
+    fn refreshing_btf_c_viewer_preserves_scroll() {
+        let parsed_types = sample_btf_parsed_types();
+        let snapshot = Snapshot::from_parts(
+            vec![],
+            vec![],
+            vec![],
+            vec![bpfui_core::Btf {
+                id: bpfui_core::BtfId(16),
+                name: None,
+                size: Some(128),
+                is_kernel: false,
+                owner_kind: bpfui_core::BtfOwnerKind::Program,
+                owner_label: Some("demo [prog]".into()),
+                summary: Some(sample_btf_summary()),
+                parsed_types: Some(parsed_types),
+                program_ids: vec![ProgramId(1)],
+                map_ids: vec![],
+            }],
+            vec![],
+        );
+        let mut app = App::with_map_entries_loader(
+            snapshot,
+            Collection::Btf,
+            String::new(),
+            None,
+            fake_map_entries_loader,
+            fake_runtime_stats_enabler,
+        );
+
+        app.open_btf_c_viewer();
+        app.next_btf_c_line();
+        app.refresh_btf_c_viewer();
+
+        assert!(app.btf_c_viewer_open());
+        assert_eq!(app.btf_c_viewer.as_ref().unwrap().scroll, 1);
+    }
+
+    #[test]
     fn help_text_mentions_btf_viewer_shortcut() {
         let help_lines = super::help_lines();
         let help_text = help_lines
@@ -1940,6 +1992,7 @@ mod tests {
 
         assert!(help_text.contains("t / D: open BTF type viewer"));
         assert!(help_text.contains("c: open BTF C view"));
+        assert!(help_text.contains("r: refresh the snapshot or rerender the active overlay"));
     }
 
     #[test]

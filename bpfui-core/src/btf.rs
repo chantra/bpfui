@@ -6,6 +6,7 @@ use crate::{Btf, Error, Result};
 
 const BTF_MAGIC: u16 = 0xeb9f;
 const BTF_MIN_HEADER_LEN: usize = 24;
+const C_INDENT: &str = "    ";
 
 /// Parsed summary information for a BTF object.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -472,6 +473,7 @@ pub fn render_btf_c_declarations(btf: &Btf, root: BtfRenderRoot) -> Result<Vec<S
     let mut lines = Vec::new();
     append_group(&mut lines, &state.typedefs);
     append_group(&mut lines, &state.enums);
+    append_group(&mut lines, &state.forwards);
     append_group(&mut lines, &state.composites);
     append_group(&mut lines, &state.vars);
     append_group(&mut lines, &state.functions);
@@ -490,7 +492,12 @@ fn append_group(lines: &mut Vec<String>, group: &[String]) {
     if !lines.is_empty() {
         lines.push(String::new());
     }
-    lines.extend(group.iter().cloned());
+    for (index, declaration) in group.iter().enumerate() {
+        if index > 0 {
+            lines.push(String::new());
+        }
+        lines.extend(declaration.lines().map(str::to_owned));
+    }
 }
 
 #[derive(Default)]
@@ -499,6 +506,7 @@ struct RenderState {
     emitted: BTreeSet<u32>,
     typedefs: Vec<String>,
     enums: Vec<String>,
+    forwards: Vec<String>,
     composites: Vec<String>,
     vars: Vec<String>,
     functions: Vec<String>,
@@ -571,21 +579,33 @@ fn collect_render_declarations(
             state.emitted.insert(type_id);
         }
         BtfTypeData::Enum(enum_type) => {
-            state
-                .enums
-                .push(render_enum(item, &enum_type.members, enum_type.size));
+            if item.name.is_some() {
+                state
+                    .enums
+                    .push(render_enum(item, &enum_type.members, enum_type.size));
+            }
             state.emitted.insert(type_id);
         }
         BtfTypeData::Enum64(enum_type) => {
-            state
-                .enums
-                .push(render_enum64(item, &enum_type.members, enum_type.size));
+            if item.name.is_some() {
+                state
+                    .enums
+                    .push(render_enum64(item, &enum_type.members, enum_type.size));
+            }
+            state.emitted.insert(type_id);
+        }
+        BtfTypeData::Fwd(fwd) => {
+            if let Some(decl) = render_forward_declaration(item, fwd) {
+                state.forwards.push(decl);
+            }
             state.emitted.insert(type_id);
         }
         BtfTypeData::Struct(composite) | BtfTypeData::Union(composite) => {
-            state
-                .composites
-                .push(render_composite(item, composite, types_by_id)?);
+            if should_emit_top_level_composite(item) {
+                state
+                    .composites
+                    .push(render_composite(item, composite, types_by_id)?);
+            }
             state.emitted.insert(type_id);
         }
         BtfTypeData::Var(var) => {
@@ -608,7 +628,6 @@ fn collect_render_declarations(
         | BtfTypeData::Int(_)
         | BtfTypeData::Ptr(_)
         | BtfTypeData::Array(_)
-        | BtfTypeData::Fwd(_)
         | BtfTypeData::Volatile(_)
         | BtfTypeData::Const(_)
         | BtfTypeData::Restrict(_)
@@ -707,12 +726,10 @@ fn render_composite(
         format!("{kind} {{")
     };
     lines.push(header);
-
-    for member in &composite.members {
-        let member_name = member.name.as_deref();
-        let decl = render_member_decl(member.type_id, member_name, types_by_id)?;
-        lines.push(format!("\t{decl};"));
-    }
+    lines.extend(indent_block(
+        render_composite_body(composite, types_by_id)?,
+        C_INDENT,
+    ));
 
     let footer = if item.name.is_some() { "};" } else { "}" };
     lines.push(footer.into());
@@ -727,7 +744,7 @@ fn render_enum(item: &BtfType, members: &[BtfEnumMember], _size: u32) -> String 
         .unwrap_or_else(|| "enum {".into());
     let mut lines = vec![header];
     for member in members {
-        lines.push(format!("\t{} = {},", member.name, member.value));
+        lines.push(format!("{C_INDENT}{} = {},", member.name, member.value));
     }
     lines.push("};".into());
     lines.join("\n")
@@ -741,40 +758,91 @@ fn render_enum64(item: &BtfType, members: &[BtfEnum64Member], _size: u32) -> Str
         .unwrap_or_else(|| "enum {".into());
     let mut lines = vec![header];
     for member in members {
-        lines.push(format!("\t{} = {},", member.name, member.value));
+        lines.push(format!("{C_INDENT}{} = {},", member.name, member.value));
     }
     lines.push("};".into());
     lines.join("\n")
 }
 
-fn render_member_decl(
+fn render_forward_declaration(item: &BtfType, fwd: &BtfFwd) -> Option<String> {
+    let name = item.name.as_deref()?;
+    if name.is_empty() || name == "(anon)" {
+        return None;
+    }
+
+    let kind = if fwd.fwd_kind == 1 { "union" } else { "struct" };
+    Some(format!("{kind} {name};"))
+}
+
+fn render_composite_body(
+    composite: &BtfComposite,
+    types_by_id: &BTreeMap<u32, &BtfType>,
+) -> Result<Vec<String>> {
+    let mut lines = Vec::new();
+    for member in &composite.members {
+        lines.extend(render_member_lines(
+            member.type_id,
+            member.name.as_deref(),
+            types_by_id,
+        )?);
+    }
+    Ok(lines)
+}
+
+fn render_member_lines(
     type_id: u32,
     member_name: Option<&str>,
     types_by_id: &BTreeMap<u32, &BtfType>,
-) -> Result<String> {
+) -> Result<Vec<String>> {
     let Some(item) = types_by_id.get(&type_id) else {
-        return Ok(member_name.unwrap_or("field").into());
+        return Ok(vec![format!("{};", member_name.unwrap_or("field"))]);
     };
     match &item.data {
         BtfTypeData::Struct(composite) | BtfTypeData::Union(composite) if item.name.is_none() => {
+            if member_name.is_none() && should_flatten_inline_composite(composite, types_by_id)? {
+                return render_composite_body(composite, types_by_id);
+            }
             let kind = if item.kind == BtfKind::Union {
                 "union"
             } else {
                 "struct"
             };
             let mut lines = vec![format!("{kind} {{")];
-            for member in &composite.members {
-                let decl = render_member_decl(member.type_id, member.name.as_deref(), types_by_id)?;
-                lines.push(format!("\t{decl};"));
-            }
+            lines.extend(indent_block(
+                render_composite_body(composite, types_by_id)?,
+                C_INDENT,
+            ));
             let suffix = member_name
-                .map(|name| format!("}} {name}"))
-                .unwrap_or_else(|| "}".into());
+                .map(|name| format!("}} {name};"))
+                .unwrap_or_else(|| "};".into());
             lines.push(suffix);
-            Ok(lines.join("\n"))
+            Ok(lines)
         }
-        _ => render_type_expr(type_id, types_by_id, member_name),
+        _ => Ok(vec![format!(
+            "{};",
+            render_type_expr(type_id, types_by_id, member_name)?
+        )]),
     }
+}
+
+fn indent_block(lines: Vec<String>, indent: &str) -> Vec<String> {
+    lines
+        .into_iter()
+        .map(|line| format!("{indent}{line}"))
+        .collect::<Vec<_>>()
+}
+
+fn should_emit_top_level_composite(item: &BtfType) -> bool {
+    item.name
+        .as_deref()
+        .is_some_and(|name| !name.is_empty() && name != "(anon)")
+}
+
+fn should_flatten_inline_composite(
+    composite: &BtfComposite,
+    _types_by_id: &BTreeMap<u32, &BtfType>,
+) -> Result<bool> {
+    Ok(composite.members.len() == 1)
 }
 
 fn render_type_expr(
@@ -869,6 +937,20 @@ fn render_named_base(item: &BtfType) -> String {
             .as_deref()
             .map(|name| format!("union {name}"))
             .unwrap_or_else(|| "union".into()),
+        BtfKind::Fwd => match &item.data {
+            BtfTypeData::Fwd(fwd) => item
+                .name
+                .as_deref()
+                .map(|name| {
+                    if fwd.fwd_kind == 1 {
+                        format!("union {name}")
+                    } else {
+                        format!("struct {name}")
+                    }
+                })
+                .unwrap_or_else(|| "struct".into()),
+            _ => "struct".into(),
+        },
         BtfKind::Enum | BtfKind::Enum64 => item
             .name
             .as_deref()
@@ -1191,9 +1273,12 @@ fn read_btf_string(strings: &[u8], offset: usize) -> Result<Option<String>> {
 
 #[cfg(test)]
 mod tests {
+    use crate::{summarize_types, BtfOwnerKind};
+
     use super::{
-        parse_btf_summary, parse_btf_types, render_btf_c_declarations, Btf, BtfKind, BtfOwnerKind,
-        BtfRenderRoot, BtfSummary, BTF_MAGIC,
+        parse_btf_summary, parse_btf_types, render_btf_c_declarations, Btf, BtfArray, BtfComposite,
+        BtfFunc, BtfFuncProto, BtfFwd, BtfInt, BtfKind, BtfMember, BtfParam, BtfRenderRoot,
+        BtfType, BtfTypeData, BtfTypeIdRef, BTF_MAGIC,
     };
 
     #[test]
@@ -1236,21 +1321,7 @@ mod tests {
 
     #[test]
     fn renders_c_declarations_for_function_closure() {
-        let raw = render_sample_blob();
-        let parsed_types = parse_btf_types(&raw).unwrap();
-        let summary = summarize_types(&parsed_types).unwrap();
-        let btf = Btf {
-            id: crate::BtfId(16),
-            name: None,
-            size: Some(raw.len() as u32),
-            is_kernel: false,
-            owner_kind: BtfOwnerKind::Program,
-            owner_label: Some("demo [prog]".into()),
-            summary: Some(summary),
-            parsed_types: Some(parsed_types),
-            program_ids: vec![],
-            map_ids: vec![],
-        };
+        let btf = render_sample_btf();
 
         let rendered = render_btf_c_declarations(&btf, BtfRenderRoot::AutoPrimary).unwrap();
         let output = rendered.join("\n");
@@ -1263,28 +1334,120 @@ mod tests {
 
     #[test]
     fn renders_arrays_and_inline_unions() {
-        let raw = render_union_blob();
-        let parsed_types = parse_btf_types(&raw).unwrap();
-        let summary = summarize_types(&parsed_types).unwrap();
-        let btf = Btf {
-            id: crate::BtfId(17),
-            name: None,
-            size: Some(raw.len() as u32),
-            is_kernel: false,
-            owner_kind: BtfOwnerKind::Program,
-            owner_label: Some("demo [prog]".into()),
-            summary: Some(summary),
-            parsed_types: Some(parsed_types),
-            program_ids: vec![],
-            map_ids: vec![],
-        };
+        let btf = render_union_btf();
+
+        let rendered =
+            render_btf_c_declarations(&btf, BtfRenderRoot::Function("demo_fn".into())).unwrap();
+        let output = rendered.join("\n");
+        assert!(output.contains("__u32 values[4];"));
+        assert!(output.contains("int *sk;"));
+        assert!(output.contains("int demo_fn(struct wrapper *ctx);"));
+        assert!(!output.contains("union {"));
+    }
+
+    #[test]
+    fn renders_c_output_without_tabs() {
+        let btf = render_union_btf();
 
         let rendered = render_btf_c_declarations(&btf, BtfRenderRoot::Function("demo_fn".into()))
             .unwrap()
             .join("\n");
-        assert!(rendered.contains("__u32 values[4];"));
-        assert!(rendered.contains("union {"));
-        assert!(rendered.contains("int demo_fn(struct wrapper *ctx);"));
+
+        assert!(!rendered.contains('\t'));
+        assert!(rendered.contains("    int *sk;"));
+    }
+
+    #[test]
+    fn keeps_blank_lines_between_top_level_declarations_only() {
+        let btf = render_union_btf();
+        let rendered =
+            render_btf_c_declarations(&btf, BtfRenderRoot::Function("demo_fn".into())).unwrap();
+
+        assert!(rendered
+            .windows(2)
+            .any(|lines| lines[0].starts_with("typedef") && lines[1].is_empty()));
+        assert!(!rendered
+            .windows(2)
+            .any(|lines| lines[0].trim_end().ends_with('{') && lines[1].is_empty()));
+    }
+
+    #[test]
+    fn omits_standalone_anonymous_helper_composites() {
+        let btf = render_union_btf();
+        let rendered =
+            render_btf_c_declarations(&btf, BtfRenderRoot::Function("demo_fn".into())).unwrap();
+
+        assert_eq!(
+            rendered.first().map(String::as_str),
+            Some("typedef unsigned int __u32;")
+        );
+        assert!(rendered.iter().any(|line| line == "struct wrapper {"));
+        assert!(!rendered.iter().any(|line| line.trim() == "union {"));
+        assert!(rendered.iter().any(|line| line.trim() == "int *sk;"));
+    }
+
+    #[test]
+    fn emits_named_forward_declarations() {
+        let parsed_types = vec![
+            BtfType {
+                id: 1,
+                kind: BtfKind::Fwd,
+                name: Some("sock".into()),
+                data: BtfTypeData::Fwd(BtfFwd { fwd_kind: 0 }),
+            },
+            BtfType {
+                id: 2,
+                kind: BtfKind::Ptr,
+                name: None,
+                data: BtfTypeData::Ptr(BtfTypeIdRef { type_id: 1 }),
+            },
+            BtfType {
+                id: 3,
+                kind: BtfKind::Struct,
+                name: Some("wrapper".into()),
+                data: BtfTypeData::Struct(BtfComposite {
+                    size: 8,
+                    members: vec![BtfMember {
+                        name: Some("sk".into()),
+                        type_id: 2,
+                        bits_offset: 0,
+                    }],
+                }),
+            },
+            BtfType {
+                id: 4,
+                kind: BtfKind::Ptr,
+                name: None,
+                data: BtfTypeData::Ptr(BtfTypeIdRef { type_id: 3 }),
+            },
+            BtfType {
+                id: 5,
+                kind: BtfKind::FuncProto,
+                name: None,
+                data: BtfTypeData::FuncProto(BtfFuncProto {
+                    ret_type_id: 0,
+                    params: vec![BtfParam {
+                        name: Some("ctx".into()),
+                        type_id: 4,
+                    }],
+                }),
+            },
+            BtfType {
+                id: 6,
+                kind: BtfKind::Func,
+                name: Some("demo_fn".into()),
+                data: BtfTypeData::Func(BtfFunc {
+                    proto_type_id: 5,
+                    linkage: 1,
+                }),
+            },
+        ];
+        let btf = btf_from_types(18, parsed_types);
+        let rendered = render_btf_c_declarations(&btf, BtfRenderRoot::AutoPrimary).unwrap();
+        let output = rendered.join("\n");
+
+        assert!(output.contains("struct sock;"));
+        assert!(output.contains("struct sock *sk;"));
     }
 
     fn sample_btf_blob() -> Vec<u8> {
@@ -1309,7 +1472,7 @@ mod tests {
         let mut types = Vec::new();
         push_type(&mut types, 1, 1, 0, 4, &[0, 0, 0, 32]);
         push_type(&mut types, 5, 8, 0, 1, &[]);
-        push_type(&mut types, 11, 2, 0, 3, &[]);
+        push_type(&mut types, 11, 2, 0, 4, &[]);
         push_type(
             &mut types,
             15,
@@ -1334,51 +1497,204 @@ mod tests {
         assemble_blob(types, strings)
     }
 
-    fn render_union_blob() -> Vec<u8> {
-        let mut types = Vec::new();
-        push_type(&mut types, 1, 1, 0, 4, &[0, 0, 0, 32]);
-        push_type(&mut types, 5, 8, 0, 1, &[]);
-        push_type(
-            &mut types,
-            11,
-            3,
-            0,
-            0,
-            &[2, 0, 0, 0, 1, 0, 0, 0, 4, 0, 0, 0],
-        );
-        push_type(
-            &mut types,
-            15,
-            4,
-            1,
-            16,
-            &[22, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0],
-        );
-        push_type(&mut types, 0, 2, 0, 4, &[]);
-        push_type(
-            &mut types,
-            0,
-            5,
-            1,
-            8,
-            &[29, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0],
-        );
-        push_type(
-            &mut types,
-            38,
-            4,
-            2,
-            24,
-            &[
-                46, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 6, 0, 0, 0, 128, 0, 0, 0,
-            ],
-        );
-        push_type(&mut types, 0, 2, 0, 7, &[]);
-        push_type(&mut types, 0, 13, 1, 1, &[54, 0, 0, 0, 8, 0, 0, 0]);
-        push_type(&mut types, 61, 12, 0, 9, &[]);
+    fn render_sample_btf() -> Btf {
+        let parsed_types = vec![
+            BtfType {
+                id: 1,
+                kind: BtfKind::Int,
+                name: Some("int".into()),
+                data: BtfTypeData::Int(BtfInt {
+                    size: 4,
+                    bits_offset: 0,
+                    nr_bits: 32,
+                    encoding: 1,
+                }),
+            },
+            BtfType {
+                id: 2,
+                kind: BtfKind::Int,
+                name: Some("unsigned int".into()),
+                data: BtfTypeData::Int(BtfInt {
+                    size: 4,
+                    bits_offset: 0,
+                    nr_bits: 32,
+                    encoding: 0,
+                }),
+            },
+            BtfType {
+                id: 3,
+                kind: BtfKind::Typedef,
+                name: Some("__u32".into()),
+                data: BtfTypeData::Typedef(BtfTypeIdRef { type_id: 2 }),
+            },
+            BtfType {
+                id: 4,
+                kind: BtfKind::Struct,
+                name: Some("foo".into()),
+                data: BtfTypeData::Struct(BtfComposite {
+                    size: 4,
+                    members: vec![BtfMember {
+                        name: Some("field".into()),
+                        type_id: 3,
+                        bits_offset: 0,
+                    }],
+                }),
+            },
+            BtfType {
+                id: 5,
+                kind: BtfKind::Ptr,
+                name: None,
+                data: BtfTypeData::Ptr(BtfTypeIdRef { type_id: 4 }),
+            },
+            BtfType {
+                id: 6,
+                kind: BtfKind::FuncProto,
+                name: None,
+                data: BtfTypeData::FuncProto(BtfFuncProto {
+                    ret_type_id: 1,
+                    params: vec![BtfParam {
+                        name: Some("ctx".into()),
+                        type_id: 5,
+                    }],
+                }),
+            },
+            BtfType {
+                id: 7,
+                kind: BtfKind::Func,
+                name: Some("demo_fn".into()),
+                data: BtfTypeData::Func(BtfFunc {
+                    proto_type_id: 6,
+                    linkage: 1,
+                }),
+            },
+        ];
+        btf_from_types(16, parsed_types)
+    }
 
-        let strings = b"\0int\0__u32\0values\0sk\0wrapper\0inner\0ctx\0demo_fn\0".to_vec();
-        assemble_blob(types, strings)
+    fn render_union_btf() -> Btf {
+        let parsed_types = vec![
+            BtfType {
+                id: 1,
+                kind: BtfKind::Int,
+                name: Some("int".into()),
+                data: BtfTypeData::Int(BtfInt {
+                    size: 4,
+                    bits_offset: 0,
+                    nr_bits: 32,
+                    encoding: 1,
+                }),
+            },
+            BtfType {
+                id: 2,
+                kind: BtfKind::Int,
+                name: Some("unsigned int".into()),
+                data: BtfTypeData::Int(BtfInt {
+                    size: 4,
+                    bits_offset: 0,
+                    nr_bits: 32,
+                    encoding: 0,
+                }),
+            },
+            BtfType {
+                id: 3,
+                kind: BtfKind::Typedef,
+                name: Some("__u32".into()),
+                data: BtfTypeData::Typedef(BtfTypeIdRef { type_id: 2 }),
+            },
+            BtfType {
+                id: 4,
+                kind: BtfKind::Array,
+                name: None,
+                data: BtfTypeData::Array(BtfArray {
+                    type_id: 3,
+                    index_type_id: 2,
+                    nr_elems: 4,
+                }),
+            },
+            BtfType {
+                id: 5,
+                kind: BtfKind::Ptr,
+                name: None,
+                data: BtfTypeData::Ptr(BtfTypeIdRef { type_id: 1 }),
+            },
+            BtfType {
+                id: 6,
+                kind: BtfKind::Union,
+                name: None,
+                data: BtfTypeData::Union(BtfComposite {
+                    size: 8,
+                    members: vec![BtfMember {
+                        name: Some("sk".into()),
+                        type_id: 5,
+                        bits_offset: 0,
+                    }],
+                }),
+            },
+            BtfType {
+                id: 7,
+                kind: BtfKind::Struct,
+                name: Some("wrapper".into()),
+                data: BtfTypeData::Struct(BtfComposite {
+                    size: 24,
+                    members: vec![
+                        BtfMember {
+                            name: Some("values".into()),
+                            type_id: 4,
+                            bits_offset: 0,
+                        },
+                        BtfMember {
+                            name: None,
+                            type_id: 6,
+                            bits_offset: 128,
+                        },
+                    ],
+                }),
+            },
+            BtfType {
+                id: 8,
+                kind: BtfKind::Ptr,
+                name: None,
+                data: BtfTypeData::Ptr(BtfTypeIdRef { type_id: 7 }),
+            },
+            BtfType {
+                id: 9,
+                kind: BtfKind::FuncProto,
+                name: None,
+                data: BtfTypeData::FuncProto(BtfFuncProto {
+                    ret_type_id: 1,
+                    params: vec![BtfParam {
+                        name: Some("ctx".into()),
+                        type_id: 8,
+                    }],
+                }),
+            },
+            BtfType {
+                id: 10,
+                kind: BtfKind::Func,
+                name: Some("demo_fn".into()),
+                data: BtfTypeData::Func(BtfFunc {
+                    proto_type_id: 9,
+                    linkage: 1,
+                }),
+            },
+        ];
+        btf_from_types(17, parsed_types)
+    }
+
+    fn btf_from_types(id: u32, parsed_types: Vec<BtfType>) -> Btf {
+        let summary = summarize_types(&parsed_types).unwrap();
+        Btf {
+            id: crate::BtfId(id),
+            name: None,
+            size: None,
+            is_kernel: false,
+            owner_kind: BtfOwnerKind::Program,
+            owner_label: Some("demo [prog]".into()),
+            summary: Some(summary),
+            parsed_types: Some(parsed_types),
+            program_ids: vec![],
+            map_ids: vec![],
+        }
     }
 
     fn assemble_blob(types: Vec<u8>, strings: Vec<u8>) -> Vec<u8> {

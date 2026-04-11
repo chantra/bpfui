@@ -171,6 +171,10 @@ fn handle_key(app: &mut App, code: KeyCode, modifiers: KeyModifiers) -> bool {
                 app.toggle_help();
                 false
             }
+            KeyCode::Char('r') => {
+                app.open_map_viewer();
+                false
+            }
             KeyCode::Char('v') | KeyCode::Esc | KeyCode::Char('q') => {
                 app.close_map_viewer();
                 false
@@ -193,6 +197,10 @@ fn handle_key(app: &mut App, code: KeyCode, modifiers: KeyModifiers) -> bool {
                 app.toggle_help();
                 false
             }
+            KeyCode::Char('r') => {
+                app.open_btf_viewer();
+                false
+            }
             KeyCode::Char('t') | KeyCode::Char('D') | KeyCode::Esc | KeyCode::Char('q') => {
                 app.close_btf_viewer();
                 false
@@ -213,6 +221,10 @@ fn handle_key(app: &mut App, code: KeyCode, modifiers: KeyModifiers) -> bool {
         return match code {
             KeyCode::Char('?') => {
                 app.toggle_help();
+                false
+            }
+            KeyCode::Char('r') => {
+                app.refresh_btf_c_viewer();
                 false
             }
             KeyCode::Char('c') | KeyCode::Esc | KeyCode::Char('q') => {
