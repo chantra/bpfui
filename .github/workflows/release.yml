@@ -1,0 +1,73 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-binaries:
+    name: Build Linux binary (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-musl
+            artifact_name: bpfui-linux-amd64.tar.gz
+          - target: aarch64-unknown-linux-musl
+            artifact_name: bpfui-linux-arm64.tar.gz
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build release binary
+        uses: houseabsolute/actions-rust-cross@v1
+        with:
+          command: build
+          target: ${{ matrix.target }}
+          args: --release -p bpfui-tui --locked
+      - name: Package artifact
+        run: tar -C "target/${{ matrix.target }}/release" -czf "${{ matrix.artifact_name }}" bpfui-tui
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: ${{ matrix.artifact_name }}
+
+  publish-release:
+    name: Publish GitHub release
+    runs-on: ubuntu-latest
+    needs: build-binaries
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+      - name: Publish release assets
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/**/*.tar.gz
+
+  publish-crates:
+    name: Publish crates.io packages
+    runs-on: ubuntu-latest
+    needs: build-binaries
+    environment: release
+    env:
+      CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - name: Publish bpfui-core
+        run: cargo publish -p bpfui-core --locked
+      - name: Wait for index update
+        run: sleep 30
+      - name: Publish bpfui-tui
+        run: cargo publish -p bpfui-tui --locked

@@ -75,3 +75,10 @@
 - [x] Add decoded `VAR` handling with named variable rendering
 - [x] Render datasec-backed map values clearly in the TUI
 - [x] Document datasec/global-data map decoding behavior
+
+## CI and Release Automation
+
+- [x] Add PR CI workflow for fmt, clippy, test, and build checks
+- [x] Add tag-based release workflow for multi-platform binaries and crates.io publishing
+- [x] Add manual release-preparation workflow for workspace version bump PRs
+- [x] Add weekly dependency update automation for Cargo and GitHub Actions

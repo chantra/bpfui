@@ -1,0 +1,44 @@
+name: Prepare release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to release (for example: 0.2.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  bump-version:
+    name: Bump workspace version and open PR
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Update workspace version
+        run: sed -i -E 's/^version = ".*"$/version = "${{ inputs.version }}"/' Cargo.toml
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - name: Format workspace
+        run: cargo fmt --all
+      - name: Create or update release PR
+        uses: peter-evans/create-pull-request@v6
+        with:
+          branch: chore/release-${{ inputs.version }}
+          commit-message: 'chore: prepare release v${{ inputs.version }}'
+          title: 'chore: prepare release v${{ inputs.version }}'
+          body: |
+            ## Summary
+            - bumps `workspace.package.version` in `Cargo.toml` to `${{ inputs.version }}`
+            - prepares the repository for a new `v${{ inputs.version }}` tag
+
+            ## Validation
+            - cargo fmt --all
