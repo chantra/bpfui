@@ -1218,7 +1218,12 @@ fn format_raw_map_entry(entry: &MapEntry) -> Vec<String> {
 }
 
 fn decoded_map_entry_label(entry: &DecodedMapEntry) -> String {
-    format!("key {}", decoded_value_inline(&entry.key))
+    match &entry.value {
+        DecodedValue::Datasec(section) => {
+            format!("{} {}", section.name, datasec_inline_summary(section))
+        }
+        _ => format!("key {}", decoded_value_inline(&entry.key)),
+    }
 }
 
 fn format_decoded_map_entry(entry: &DecodedMapEntry) -> Vec<String> {
@@ -1291,12 +1296,64 @@ fn decoded_value_inline(value: &DecodedValue) -> String {
             None => format!("{}={}", value.ty, value.raw_value),
         },
         DecodedValue::Pointer(pointer) => format!("{}={}", pointer.ty, pointer.value),
-        DecodedValue::Array(array) => array.ty.clone(),
+        DecodedValue::Array(array) => format_array_inline(array),
         DecodedValue::Struct(composite) | DecodedValue::Union(composite) => composite.ty.clone(),
         DecodedValue::Datasec(section) => section.name.clone(),
         DecodedValue::PerCpu(values) => format!("per-cpu[{}]", values.len()),
         DecodedValue::Bytes(bytes) => bytes.ty.clone().unwrap_or_else(|| "bytes".into()),
     }
+}
+
+fn datasec_inline_summary(section: &bpfui_core::DecodedDatasec) -> String {
+    let mut parts = section
+        .fields
+        .iter()
+        .take(2)
+        .map(|field| {
+            let name = field.name.as_deref().unwrap_or("(anon)");
+            format!("{name}={}", field_value_inline(name, &field.value))
+        })
+        .collect::<Vec<_>>();
+
+    if section.fields.len() > 2 {
+        parts.push(format!("{} vars", section.fields.len()));
+    }
+
+    parts.join(" ")
+}
+
+fn field_value_inline(field_name: &str, value: &DecodedValue) -> String {
+    match value {
+        DecodedValue::Scalar(scalar) if scalar.ty == field_name => scalar.value.clone(),
+        DecodedValue::Enum(enum_value) if enum_value.ty == field_name => enum_value
+            .variant
+            .clone()
+            .unwrap_or_else(|| enum_value.raw_value.clone()),
+        _ => decoded_value_inline(value),
+    }
+}
+
+fn format_array_inline(array: &bpfui_core::DecodedArray) -> String {
+    let preview = array
+        .elements
+        .iter()
+        .take(3)
+        .map(|element| match element {
+            DecodedValue::Scalar(scalar) => scalar.value.clone(),
+            DecodedValue::Enum(value) => value
+                .variant
+                .clone()
+                .unwrap_or_else(|| value.raw_value.clone()),
+            _ => decoded_value_inline(element),
+        })
+        .collect::<Vec<_>>();
+
+    let suffix = if array.elements.len() > 3 {
+        ", ..."
+    } else {
+        ""
+    };
+    format!("[{}{}]", preview.join(", "), suffix)
 }
 
 fn indent_lines(lines: Vec<String>, indent: &str) -> Vec<String> {
@@ -1738,10 +1795,11 @@ mod tests {
     use std::os::fd::FromRawFd;
 
     use bpfui_core::{
-        Attachment, AttachmentId, AttachmentKind, BpfType, BtfComposite, BtfFunc, BtfFuncProto,
-        BtfInt, BtfKind, BtfMember, BtfSummary, BtfType, BtfTypeData, BtfTypeIdRef, BtfTypeSummary,
-        Collection, EntityId, Link, LinkId, Map, MapEntries, MapEntry, MapEntryValue, MapId,
-        Program, ProgramId, ProgramRuntimeStats, RuntimeStatsGuard, Snapshot,
+        Attachment, AttachmentId, AttachmentKind, BpfType, BtfComposite, BtfDatasec, BtfDatasecVar,
+        BtfFunc, BtfFuncProto, BtfInt, BtfKind, BtfMember, BtfSummary, BtfType, BtfTypeData,
+        BtfTypeIdRef, BtfTypeSummary, BtfVar, Collection, EntityId, Link, LinkId, Map, MapEntries,
+        MapEntry, MapEntryValue, MapId, Program, ProgramId, ProgramRuntimeStats, RuntimeStatsGuard,
+        Snapshot,
     };
 
     use super::{App, Focus};
@@ -1866,6 +1924,100 @@ mod tests {
         )
     }
 
+    fn sample_snapshot_with_datasec_map_btf() -> Snapshot {
+        Snapshot::from_parts(
+            vec![],
+            vec![Map {
+                id: MapId(2),
+                name: "config".into(),
+                kind: BpfType("array".into()),
+                key_size: 4,
+                value_size: 12,
+                max_entries: 1,
+                flags: 0,
+                btf_id: Some(bpfui_core::BtfId(21)),
+                btf_key_type_id: Some(1),
+                btf_value_type_id: Some(5),
+                pin_path: None,
+                program_ids: vec![],
+            }],
+            vec![],
+            vec![bpfui_core::Btf {
+                id: bpfui_core::BtfId(21),
+                name: Some("config".into()),
+                size: Some(128),
+                is_kernel: false,
+                owner_kind: bpfui_core::BtfOwnerKind::Map,
+                owner_label: Some("config [map]".into()),
+                summary: Some(sample_btf_summary()),
+                parsed_types: Some(vec![
+                    BtfType {
+                        id: 1,
+                        kind: BtfKind::Int,
+                        name: Some("__u32".into()),
+                        data: BtfTypeData::Int(BtfInt {
+                            size: 4,
+                            bits_offset: 0,
+                            nr_bits: 32,
+                            encoding: 0,
+                        }),
+                    },
+                    BtfType {
+                        id: 2,
+                        kind: BtfKind::Array,
+                        name: None,
+                        data: BtfTypeData::Array(bpfui_core::BtfArray {
+                            type_id: 1,
+                            index_type_id: 1,
+                            nr_elems: 2,
+                        }),
+                    },
+                    BtfType {
+                        id: 3,
+                        kind: BtfKind::Var,
+                        name: Some("config_enabled".into()),
+                        data: BtfTypeData::Var(BtfVar {
+                            type_id: 1,
+                            linkage: 0,
+                        }),
+                    },
+                    BtfType {
+                        id: 4,
+                        kind: BtfKind::Var,
+                        name: Some("config_ports".into()),
+                        data: BtfTypeData::Var(BtfVar {
+                            type_id: 2,
+                            linkage: 0,
+                        }),
+                    },
+                    BtfType {
+                        id: 5,
+                        kind: BtfKind::Datasec,
+                        name: Some(".rodata".into()),
+                        data: BtfTypeData::Datasec(BtfDatasec {
+                            size: 12,
+                            vars: vec![
+                                BtfDatasecVar {
+                                    type_id: 3,
+                                    offset: 0,
+                                    size: 4,
+                                },
+                                BtfDatasecVar {
+                                    type_id: 4,
+                                    offset: 4,
+                                    size: 8,
+                                },
+                            ],
+                        }),
+                    },
+                ]),
+                program_ids: vec![],
+                map_ids: vec![MapId(2)],
+            }],
+            vec![],
+        )
+    }
+
     #[test]
     fn drill_in_and_back_round_trip() {
         let mut app = App::new(sample_snapshot(), Collection::Programs, String::new(), None);
@@ -1935,6 +2087,23 @@ mod tests {
             entries: vec![MapEntry {
                 key: vec![1, 0, 0, 0],
                 value: MapEntryValue::Bytes(vec![42, 0, 0, 0]),
+            }],
+            truncated: false,
+        })
+    }
+
+    fn fake_datasec_map_entries_loader(
+        _map_id: MapId,
+        _limit: usize,
+    ) -> bpfui_core::Result<MapEntries> {
+        Ok(MapEntries {
+            map_id: MapId(2),
+            map_type: BpfType("array".into()),
+            key_size: 4,
+            value_size: 12,
+            entries: vec![MapEntry {
+                key: vec![0, 0, 0, 0],
+                value: MapEntryValue::Bytes(vec![1, 0, 0, 0, 187, 1, 0, 0, 22, 0, 0, 0]),
             }],
             truncated: false,
         })
@@ -2363,6 +2532,49 @@ mod tests {
         assert_eq!(
             viewer.decoded_status.as_deref(),
             Some("BTF decoding unavailable for this map: no BTF object is attached")
+        );
+    }
+
+    #[test]
+    fn datasec_decoded_map_detail_renders_section_and_variables() {
+        let mut app = App::with_map_entries_loader(
+            sample_snapshot_with_datasec_map_btf(),
+            Collection::Maps,
+            String::new(),
+            None,
+            fake_datasec_map_entries_loader,
+            fake_runtime_stats_enabler,
+        );
+
+        app.open_map_viewer();
+        app.toggle_map_viewer_mode();
+
+        let viewer = app.map_viewer.as_ref().unwrap();
+        let detail = super::current_map_entry_lines(&viewer.entries[0], viewer.mode).join("\n");
+        assert!(detail.contains(".rodata {"));
+        assert!(detail.contains("config_enabled:"));
+        assert!(detail.contains("config_enabled = 1"));
+        assert!(detail.contains("config_ports:"));
+    }
+
+    #[test]
+    fn datasec_decoded_map_label_uses_section_summary() {
+        let mut app = App::with_map_entries_loader(
+            sample_snapshot_with_datasec_map_btf(),
+            Collection::Maps,
+            String::new(),
+            None,
+            fake_datasec_map_entries_loader,
+            fake_runtime_stats_enabler,
+        );
+
+        app.open_map_viewer();
+        app.toggle_map_viewer_mode();
+
+        let viewer = app.map_viewer.as_ref().unwrap();
+        assert_eq!(
+            super::current_map_entry_label(&viewer.entries[0], viewer.mode),
+            ".rodata config_enabled=1 config_ports=[443, 22]"
         );
     }
 
