@@ -1257,6 +1257,16 @@ fn format_decoded_value(value: &DecodedValue) -> Vec<String> {
             lines.push("}".into());
             lines
         }
+        DecodedValue::Datasec(section) => {
+            let mut lines = vec![format!("{} {{", section.name)];
+            for field in &section.fields {
+                let field_name = field.name.as_deref().unwrap_or("(anon)");
+                lines.push(format!("  {field_name}:"));
+                lines.extend(indent_lines(format_decoded_value(&field.value), "    "));
+            }
+            lines.push("}".into());
+            lines
+        }
         DecodedValue::PerCpu(values) => {
             let mut lines = vec!["per-cpu {".into()];
             for (index, value) in values.iter().enumerate() {
@@ -1283,6 +1293,7 @@ fn decoded_value_inline(value: &DecodedValue) -> String {
         DecodedValue::Pointer(pointer) => format!("{}={}", pointer.ty, pointer.value),
         DecodedValue::Array(array) => array.ty.clone(),
         DecodedValue::Struct(composite) | DecodedValue::Union(composite) => composite.ty.clone(),
+        DecodedValue::Datasec(section) => section.name.clone(),
         DecodedValue::PerCpu(values) => format!("per-cpu[{}]", values.len()),
         DecodedValue::Bytes(bytes) => bytes.ty.clone().unwrap_or_else(|| "bytes".into()),
     }

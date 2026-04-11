@@ -46,6 +46,8 @@ pub enum DecodedValue {
     Struct(DecodedComposite),
     /// A decoded union.
     Union(DecodedComposite),
+    /// A decoded named data section such as `.rodata`.
+    Datasec(DecodedDatasec),
     /// One value per CPU for per-cpu maps.
     PerCpu(Vec<DecodedValue>),
     /// A raw bytes fallback when decoding is unavailable.
@@ -96,6 +98,15 @@ pub struct DecodedComposite {
     /// The composite type label.
     pub ty: String,
     /// The decoded members.
+    pub fields: Vec<DecodedField>,
+}
+
+/// A decoded BTF data section such as `.rodata`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DecodedDatasec {
+    /// The section name.
+    pub name: String,
+    /// The decoded named variables in declaration order.
     pub fields: Vec<DecodedField>,
 }
 
@@ -256,6 +267,8 @@ fn decode_type(
         BtfTypeData::Union(composite) => {
             decode_composite(types_by_id, item, composite, bytes, preferred_name, false)
         }
+        BtfTypeData::Var(var) => decode_var(types_by_id, item, var.type_id, bytes, preferred_name),
+        BtfTypeData::Datasec(datasec) => decode_datasec(types_by_id, item, datasec, bytes),
         BtfTypeData::Typedef(inner) => decode_type(
             types_by_id,
             inner.type_id,
@@ -279,8 +292,6 @@ fn decode_type(
         BtfTypeData::Float(_)
         | BtfTypeData::Func(_)
         | BtfTypeData::FuncProto(_)
-        | BtfTypeData::Var(_)
-        | BtfTypeData::Datasec(_)
         | BtfTypeData::DeclTag(_) => fallback_bytes(
             Some(
                 preferred_name
@@ -290,6 +301,65 @@ fn decode_type(
             bytes,
         ),
     }
+}
+
+fn decode_var(
+    types_by_id: &BTreeMap<u32, &BtfType>,
+    item: &BtfType,
+    type_id: u32,
+    bytes: &[u8],
+    preferred_name: Option<&str>,
+) -> DecodedValue {
+    decode_type(
+        types_by_id,
+        type_id,
+        bytes,
+        item.name.as_deref().or(preferred_name),
+    )
+}
+
+fn decode_datasec(
+    types_by_id: &BTreeMap<u32, &BtfType>,
+    item: &BtfType,
+    datasec: &crate::BtfDatasec,
+    bytes: &[u8],
+) -> DecodedValue {
+    let name = item.name.clone().unwrap_or_else(|| ".data".into());
+    let mut fields = Vec::new();
+
+    for variable in &datasec.vars {
+        let Some(var_item) = types_by_id.get(&variable.type_id) else {
+            fields.push(DecodedField {
+                name: Some(format!("#{}", variable.type_id)),
+                value: fallback_bytes(None, bytes),
+            });
+            continue;
+        };
+
+        let start = variable.offset as usize;
+        let end = start.saturating_add(variable.size as usize);
+        let name = var_item
+            .name
+            .clone()
+            .or_else(|| Some(format!("#{}", variable.type_id)));
+
+        let value = match bytes.get(start..end) {
+            Some(slice) => decode_type(
+                types_by_id,
+                variable.type_id,
+                slice,
+                var_item.name.as_deref(),
+            ),
+            None => fallback_bytes(
+                Some(type_label(var_item)),
+                bytes.get(start..).unwrap_or_default(),
+            ),
+        };
+
+        fields.push(DecodedField { name, value });
+    }
+
+    DecodedValue::Datasec(DecodedDatasec { name, fields })
 }
 
 fn decode_enum(
@@ -571,14 +641,14 @@ fn is_map_in_map(map: &Map) -> bool {
 #[cfg(test)]
 mod tests {
     use crate::{
-        summarize_types, BpfType, BtfArray, BtfComposite, BtfEnum, BtfEnum64, BtfEnum64Member,
-        BtfEnumMember, BtfFwd, BtfId, BtfInt, BtfKind, BtfMember, BtfOwnerKind, BtfType,
-        BtfTypeData, BtfTypeIdRef, MapEntry, MapEntryValue,
+        summarize_types, BpfType, BtfArray, BtfComposite, BtfDatasec, BtfDatasecVar, BtfEnum,
+        BtfEnum64, BtfEnum64Member, BtfEnumMember, BtfFwd, BtfId, BtfInt, BtfKind, BtfMember,
+        BtfOwnerKind, BtfType, BtfTypeData, BtfTypeIdRef, BtfVar, MapEntry, MapEntryValue,
     };
 
     use super::{
-        decode_map_entries, DecodedArray, DecodedBytes, DecodedComposite, DecodedEnum,
-        DecodedField, DecodedMapEntry, DecodedPointer, DecodedScalar, DecodedValue,
+        decode_map_entries, DecodedArray, DecodedBytes, DecodedComposite, DecodedDatasec,
+        DecodedEnum, DecodedField, DecodedMapEntry, DecodedPointer, DecodedScalar, DecodedValue,
     };
 
     #[test]
@@ -1084,6 +1154,181 @@ mod tests {
                 ty: "enum big".into(),
                 raw_value: "68719476737".into(),
                 variant: Some("TOKEN".into()),
+            })
+        );
+    }
+
+    #[test]
+    fn decodes_rodata_datasec_with_named_variables() {
+        let btf = btf_with_types(vec![
+            int_type(1, "__u32", 4, false),
+            BtfType {
+                id: 2,
+                kind: BtfKind::Array,
+                name: None,
+                data: BtfTypeData::Array(BtfArray {
+                    type_id: 1,
+                    index_type_id: 1,
+                    nr_elems: 2,
+                }),
+            },
+            BtfType {
+                id: 3,
+                kind: BtfKind::Var,
+                name: Some("config_enabled".into()),
+                data: BtfTypeData::Var(BtfVar {
+                    type_id: 1,
+                    linkage: 0,
+                }),
+            },
+            BtfType {
+                id: 4,
+                kind: BtfKind::Var,
+                name: Some("config_ports".into()),
+                data: BtfTypeData::Var(BtfVar {
+                    type_id: 2,
+                    linkage: 0,
+                }),
+            },
+            BtfType {
+                id: 5,
+                kind: BtfKind::Datasec,
+                name: Some(".rodata".into()),
+                data: BtfTypeData::Datasec(BtfDatasec {
+                    size: 12,
+                    vars: vec![
+                        BtfDatasecVar {
+                            type_id: 3,
+                            offset: 0,
+                            size: 4,
+                        },
+                        BtfDatasecVar {
+                            type_id: 4,
+                            offset: 4,
+                            size: 8,
+                        },
+                    ],
+                }),
+            },
+        ]);
+        let map = map_with_btf("array", Some(1), Some(5));
+        let raw_entries = raw_entries(
+            "array",
+            vec![MapEntry {
+                key: vec![0, 0, 0, 0],
+                value: MapEntryValue::Bytes(vec![1, 0, 0, 0, 187, 1, 0, 0, 22, 0, 0, 0]),
+            }],
+        );
+
+        let decoded = decode_map_entries(&map, &btf, raw_entries).unwrap();
+
+        assert_eq!(
+            decoded.entries[0].value,
+            DecodedValue::Datasec(DecodedDatasec {
+                name: ".rodata".into(),
+                fields: vec![
+                    DecodedField {
+                        name: Some("config_enabled".into()),
+                        value: DecodedValue::Scalar(DecodedScalar {
+                            ty: "config_enabled".into(),
+                            value: "1".into(),
+                        }),
+                    },
+                    DecodedField {
+                        name: Some("config_ports".into()),
+                        value: DecodedValue::Array(DecodedArray {
+                            ty: "config_ports".into(),
+                            elements: vec![
+                                DecodedValue::Scalar(DecodedScalar {
+                                    ty: "__u32".into(),
+                                    value: "443".into(),
+                                }),
+                                DecodedValue::Scalar(DecodedScalar {
+                                    ty: "__u32".into(),
+                                    value: "22".into(),
+                                }),
+                            ],
+                        }),
+                    },
+                ],
+            })
+        );
+    }
+
+    #[test]
+    fn datasec_variable_out_of_bounds_falls_back_per_variable() {
+        let btf = btf_with_types(vec![
+            int_type(1, "__u32", 4, false),
+            BtfType {
+                id: 2,
+                kind: BtfKind::Var,
+                name: Some("config_ok".into()),
+                data: BtfTypeData::Var(BtfVar {
+                    type_id: 1,
+                    linkage: 0,
+                }),
+            },
+            BtfType {
+                id: 3,
+                kind: BtfKind::Var,
+                name: Some("config_bad".into()),
+                data: BtfTypeData::Var(BtfVar {
+                    type_id: 1,
+                    linkage: 0,
+                }),
+            },
+            BtfType {
+                id: 4,
+                kind: BtfKind::Datasec,
+                name: Some(".rodata".into()),
+                data: BtfTypeData::Datasec(BtfDatasec {
+                    size: 12,
+                    vars: vec![
+                        BtfDatasecVar {
+                            type_id: 2,
+                            offset: 0,
+                            size: 4,
+                        },
+                        BtfDatasecVar {
+                            type_id: 3,
+                            offset: 8,
+                            size: 4,
+                        },
+                    ],
+                }),
+            },
+        ]);
+        let map = map_with_btf("array", Some(1), Some(4));
+        let raw_entries = raw_entries(
+            "array",
+            vec![MapEntry {
+                key: vec![0, 0, 0, 0],
+                value: MapEntryValue::Bytes(vec![7, 0, 0, 0]),
+            }],
+        );
+
+        let decoded = decode_map_entries(&map, &btf, raw_entries).unwrap();
+
+        assert_eq!(
+            decoded.entries[0].value,
+            DecodedValue::Datasec(DecodedDatasec {
+                name: ".rodata".into(),
+                fields: vec![
+                    DecodedField {
+                        name: Some("config_ok".into()),
+                        value: DecodedValue::Scalar(DecodedScalar {
+                            ty: "config_ok".into(),
+                            value: "7".into(),
+                        }),
+                    },
+                    DecodedField {
+                        name: Some("config_bad".into()),
+                        value: DecodedValue::Bytes(DecodedBytes {
+                            ty: Some("config_bad".into()),
+                            bytes: vec![],
+                        }),
+                    },
+                ],
             })
         );
     }
