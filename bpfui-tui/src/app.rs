@@ -5,9 +5,10 @@
 use std::{collections::BTreeMap, time::Instant};
 
 use bpfui_core::{
-    derive_program_metrics, render_btf_c_declarations, snapshot_program_runtime_stats, Attachment,
-    Btf, BtfKind, BtfOwnerKind, BtfRenderRoot, BtfTypeSummary, Collection, EntityId, Link, Map,
-    MapEntries, MapEntry, MapEntryValue, MapId, Program, ProgramId, ProgramMetrics,
+    decode_map_entries, derive_program_metrics, render_btf_c_declarations,
+    snapshot_program_runtime_stats, Attachment, Btf, BtfKind, BtfOwnerKind, BtfRenderRoot,
+    BtfTypeSummary, Collection, DecodedMapEntries, DecodedMapEntry, DecodedValue, EntityId, Link,
+    Map, MapEntries, MapEntry, MapEntryValue, MapId, Program, ProgramId, ProgramMetrics,
     ProgramRuntimeStats, RuntimeStatsGuard, Snapshot,
 };
 use ratatui::{
@@ -62,9 +63,25 @@ struct MapViewer {
     map_id: MapId,
     title: String,
     map_type: String,
-    entries: Vec<String>,
+    mode: MapViewerMode,
+    entries: Vec<MapViewerEntry>,
+    decoded_status: Option<String>,
     selected: usize,
     truncated: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum MapViewerMode {
+    Raw,
+    Decoded,
+}
+
+#[derive(Clone, Debug)]
+struct MapViewerEntry {
+    raw_label: String,
+    raw_lines: Vec<String>,
+    decoded_label: Option<String>,
+    decoded_lines: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug)]
@@ -338,11 +355,14 @@ impl App {
 
         match (self.map_entries_loader)(map_id, 128) {
             Ok(entries) => {
+                let decoded = self.decode_map_entries_for_viewer(map, entries.clone());
                 self.map_viewer = Some(MapViewer {
                     map_id,
                     title: map.name.clone(),
                     map_type: map.kind.0.clone(),
-                    entries: entries.entries.iter().map(format_map_entry).collect(),
+                    mode: MapViewerMode::Raw,
+                    entries: build_map_viewer_entries(&entries, decoded.as_ref().ok()),
+                    decoded_status: decoded.err(),
                     selected: 0,
                     truncated: entries.truncated,
                 });
@@ -356,6 +376,26 @@ impl App {
     /// Closes the map viewer overlay.
     pub fn close_map_viewer(&mut self) {
         self.map_viewer = None;
+    }
+
+    /// Toggles the map viewer between raw and decoded views.
+    pub fn toggle_map_viewer_mode(&mut self) {
+        let Some(viewer) = &mut self.map_viewer else {
+            return;
+        };
+
+        viewer.mode = match viewer.mode {
+            MapViewerMode::Raw
+                if viewer
+                    .entries
+                    .iter()
+                    .any(|entry| entry.decoded_lines.is_some()) =>
+            {
+                MapViewerMode::Decoded
+            }
+            MapViewerMode::Decoded => MapViewerMode::Raw,
+            MapViewerMode::Raw => MapViewerMode::Raw,
+        };
     }
 
     /// Opens a read-only viewer for the selected BTF object if one is selected.
@@ -541,6 +581,24 @@ impl App {
         self.program_metrics.clear();
     }
 
+    fn decode_map_entries_for_viewer(
+        &self,
+        map: &Map,
+        entries: MapEntries,
+    ) -> std::result::Result<DecodedMapEntries, String> {
+        let Some(btf_id) = map.btf_id else {
+            return Err("BTF decoding unavailable for this map: no BTF object is attached".into());
+        };
+        let Some(btf) = self.snapshot.btf_object(btf_id) else {
+            return Err(format!(
+                "BTF decoding unavailable for this map: BTF #{} is not in the snapshot",
+                btf_id.0
+            ));
+        };
+
+        decode_map_entries(map, btf, entries).map_err(|error| error.to_string())
+    }
+
     /// Renders the full terminal UI for the current frame.
     pub fn render(&self, frame: &mut Frame<'_>) {
         let chunks = Layout::default()
@@ -687,7 +745,7 @@ impl App {
             lines.push(Line::from(format!("Status: {message}")));
         } else {
             lines.push(Line::from(
-                "Keys: ? help | Tab/Shift-Tab focus | Enter open | v map viewer | t BTF viewer | c BTF C view | s stats | b back | / filter | r refresh | q quit",
+                "Keys: ? help | Tab/Shift-Tab focus | Enter open | v map viewer | d toggle decoded map view | t BTF viewer | c BTF C view | s stats | b back | / filter | r refresh | q quit",
             ));
         }
         frame.render_widget(
@@ -717,25 +775,37 @@ impl App {
         };
 
         let area = centered_rect(85, 70, frame.area());
+        let panes = Layout::default()
+            .direction(Direction::Horizontal)
+            .constraints([Constraint::Percentage(35), Constraint::Percentage(65)])
+            .split(area);
         let items: Vec<_> = viewer
             .entries
             .iter()
-            .map(|entry| ListItem::new(entry.clone()))
+            .map(|entry| ListItem::new(current_map_entry_label(entry, viewer.mode)))
             .collect();
+        let detail_lines = viewer
+            .entries
+            .get(viewer.selected)
+            .map(|entry| current_map_entry_lines(entry, viewer.mode))
+            .or_else(|| viewer.decoded_status.clone().map(|status| vec![status]))
+            .unwrap_or_else(|| vec!["No map entries loaded.".into()]);
         let title = if viewer.truncated {
             format!(
-                "Map Entries | {} [{}] #{} | showing first {}",
+                "Map Entries | {} [{}] #{} | {} | showing first {}",
                 viewer.title,
                 viewer.map_type,
                 viewer.map_id.0,
+                map_viewer_mode_label(viewer.mode),
                 viewer.entries.len()
             )
         } else {
             format!(
-                "Map Entries | {} [{}] #{} | {} entries",
+                "Map Entries | {} [{}] #{} | {} | {} entries",
                 viewer.title,
                 viewer.map_type,
                 viewer.map_id.0,
+                map_viewer_mode_label(viewer.mode),
                 viewer.entries.len()
             )
         };
@@ -760,8 +830,25 @@ impl App {
                         .bg(Color::Yellow)
                         .add_modifier(Modifier::BOLD),
                 ),
-            area,
+            panes[0],
             &mut state,
+        );
+        frame.render_widget(
+            Paragraph::new(Text::from(
+                detail_lines.into_iter().map(Line::from).collect::<Vec<_>>(),
+            ))
+            .block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .title("Entry Detail")
+                    .title_style(
+                        Style::default()
+                            .fg(Color::Yellow)
+                            .add_modifier(Modifier::BOLD),
+                    ),
+            )
+            .wrap(Wrap { trim: false }),
+            panes[1],
         );
     }
 
@@ -1065,6 +1152,149 @@ fn format_map_entry(entry: &MapEntry) -> String {
     )
 }
 
+fn build_map_viewer_entries(
+    raw_entries: &MapEntries,
+    decoded_entries: Option<&DecodedMapEntries>,
+) -> Vec<MapViewerEntry> {
+    raw_entries
+        .entries
+        .iter()
+        .enumerate()
+        .map(|(index, entry)| {
+            let decoded = decoded_entries.and_then(|entries| entries.entries.get(index));
+            MapViewerEntry {
+                raw_label: format_map_entry(entry),
+                raw_lines: format_raw_map_entry(entry),
+                decoded_label: decoded.map(decoded_map_entry_label),
+                decoded_lines: decoded.map(format_decoded_map_entry),
+            }
+        })
+        .collect()
+}
+
+fn map_viewer_mode_label(mode: MapViewerMode) -> &'static str {
+    match mode {
+        MapViewerMode::Raw => "raw",
+        MapViewerMode::Decoded => "decoded",
+    }
+}
+
+fn current_map_entry_label(entry: &MapViewerEntry, mode: MapViewerMode) -> String {
+    match mode {
+        MapViewerMode::Raw => entry.raw_label.clone(),
+        MapViewerMode::Decoded => entry
+            .decoded_label
+            .clone()
+            .unwrap_or_else(|| entry.raw_label.clone()),
+    }
+}
+
+fn current_map_entry_lines(entry: &MapViewerEntry, mode: MapViewerMode) -> Vec<String> {
+    match mode {
+        MapViewerMode::Raw => entry.raw_lines.clone(),
+        MapViewerMode::Decoded => entry
+            .decoded_lines
+            .clone()
+            .unwrap_or_else(|| vec!["BTF decoding unavailable for this entry.".into()]),
+    }
+}
+
+fn format_raw_map_entry(entry: &MapEntry) -> Vec<String> {
+    let mut lines = vec![format!("entry: {}", format_map_entry(entry))];
+    lines.push(format!("key: {}", format_bytes(&entry.key)));
+    match &entry.value {
+        MapEntryValue::Bytes(_) => lines.push(format!("value: {}", format_map_value(&entry.value))),
+        MapEntryValue::PerCpu(values) => {
+            lines.push("value:".into());
+            lines.extend(
+                values
+                    .iter()
+                    .enumerate()
+                    .map(|(cpu, value)| format!("  cpu{cpu}: {}", format_bytes(value))),
+            );
+        }
+    }
+    lines
+}
+
+fn decoded_map_entry_label(entry: &DecodedMapEntry) -> String {
+    format!("key {}", decoded_value_inline(&entry.key))
+}
+
+fn format_decoded_map_entry(entry: &DecodedMapEntry) -> Vec<String> {
+    let mut lines = vec!["key:".into()];
+    lines.extend(indent_lines(format_decoded_value(&entry.key), "  "));
+    lines.push(String::new());
+    lines.push("value:".into());
+    lines.extend(indent_lines(format_decoded_value(&entry.value), "  "));
+    lines
+}
+
+fn format_decoded_value(value: &DecodedValue) -> Vec<String> {
+    match value {
+        DecodedValue::Scalar(scalar) => vec![format!("{} = {}", scalar.ty, scalar.value)],
+        DecodedValue::Enum(value) => vec![match &value.variant {
+            Some(variant) => format!("{} = {} ({variant})", value.ty, value.raw_value),
+            None => format!("{} = {}", value.ty, value.raw_value),
+        }],
+        DecodedValue::Pointer(pointer) => vec![format!("{} = {}", pointer.ty, pointer.value)],
+        DecodedValue::Array(array) => {
+            let mut lines = vec![format!("{} [", array.ty)];
+            for (index, element) in array.elements.iter().enumerate() {
+                lines.push(format!("  [{index}]"));
+                lines.extend(indent_lines(format_decoded_value(element), "    "));
+            }
+            lines.push("]".into());
+            lines
+        }
+        DecodedValue::Struct(composite) | DecodedValue::Union(composite) => {
+            let mut lines = vec![format!("{} {{", composite.ty)];
+            for field in &composite.fields {
+                let field_name = field.name.as_deref().unwrap_or("(anon)");
+                lines.push(format!("  {field_name}:"));
+                lines.extend(indent_lines(format_decoded_value(&field.value), "    "));
+            }
+            lines.push("}".into());
+            lines
+        }
+        DecodedValue::PerCpu(values) => {
+            let mut lines = vec!["per-cpu {".into()];
+            for (index, value) in values.iter().enumerate() {
+                lines.push(format!("  cpu{index}:"));
+                lines.extend(indent_lines(format_decoded_value(value), "    "));
+            }
+            lines.push("}".into());
+            lines
+        }
+        DecodedValue::Bytes(bytes) => vec![match &bytes.ty {
+            Some(ty) => format!("{ty} = {}", format_bytes(&bytes.bytes)),
+            None => format_bytes(&bytes.bytes),
+        }],
+    }
+}
+
+fn decoded_value_inline(value: &DecodedValue) -> String {
+    match value {
+        DecodedValue::Scalar(scalar) => format!("{}={}", scalar.ty, scalar.value),
+        DecodedValue::Enum(value) => match &value.variant {
+            Some(variant) => format!("{}={variant}", value.ty),
+            None => format!("{}={}", value.ty, value.raw_value),
+        },
+        DecodedValue::Pointer(pointer) => format!("{}={}", pointer.ty, pointer.value),
+        DecodedValue::Array(array) => array.ty.clone(),
+        DecodedValue::Struct(composite) | DecodedValue::Union(composite) => composite.ty.clone(),
+        DecodedValue::PerCpu(values) => format!("per-cpu[{}]", values.len()),
+        DecodedValue::Bytes(bytes) => bytes.ty.clone().unwrap_or_else(|| "bytes".into()),
+    }
+}
+
+fn indent_lines(lines: Vec<String>, indent: &str) -> Vec<String> {
+    lines
+        .into_iter()
+        .map(|line| format!("{indent}{line}"))
+        .collect()
+}
+
 fn format_map_value(value: &MapEntryValue) -> String {
     match value {
         MapEntryValue::Bytes(bytes) => format_bytes(bytes),
@@ -1169,6 +1399,7 @@ fn help_lines() -> Vec<Line<'static>> {
         Line::from("  Enter: activate selection"),
         Line::from("  b: back to previous entity"),
         Line::from("  v: open map entry viewer for selected map"),
+        Line::from("  d: toggle raw/decoded map view inside the map overlay"),
         Line::from("  t / D: open BTF type viewer for selected BTF"),
         Line::from("  c: open BTF C view for selected BTF"),
         Line::from("  r: refresh the snapshot or rerender the active overlay"),
@@ -1555,6 +1786,72 @@ mod tests {
                 program_id: Some(ProgramId(1)),
                 link_id: Some(LinkId(3)),
             }],
+        )
+    }
+
+    fn sample_snapshot_with_map_btf() -> Snapshot {
+        Snapshot::from_parts(
+            vec![],
+            vec![Map {
+                id: MapId(2),
+                name: "stats".into(),
+                kind: BpfType("hash".into()),
+                key_size: 4,
+                value_size: 8,
+                max_entries: 128,
+                flags: 0,
+                btf_id: Some(bpfui_core::BtfId(20)),
+                btf_key_type_id: Some(1),
+                btf_value_type_id: Some(2),
+                pin_path: None,
+                program_ids: vec![],
+            }],
+            vec![],
+            vec![bpfui_core::Btf {
+                id: bpfui_core::BtfId(20),
+                name: Some("stats".into()),
+                size: Some(64),
+                is_kernel: false,
+                owner_kind: bpfui_core::BtfOwnerKind::Map,
+                owner_label: Some("stats [map]".into()),
+                summary: Some(sample_btf_summary()),
+                parsed_types: Some(vec![
+                    BtfType {
+                        id: 1,
+                        kind: BtfKind::Int,
+                        name: Some("__u32".into()),
+                        data: BtfTypeData::Int(BtfInt {
+                            size: 4,
+                            bits_offset: 0,
+                            nr_bits: 32,
+                            encoding: 0,
+                        }),
+                    },
+                    BtfType {
+                        id: 2,
+                        kind: BtfKind::Struct,
+                        name: Some("counters".into()),
+                        data: BtfTypeData::Struct(BtfComposite {
+                            size: 8,
+                            members: vec![
+                                BtfMember {
+                                    name: Some("packets".into()),
+                                    type_id: 1,
+                                    bits_offset: 0,
+                                },
+                                BtfMember {
+                                    name: Some("bytes".into()),
+                                    type_id: 1,
+                                    bits_offset: 32,
+                                },
+                            ],
+                        }),
+                    },
+                ]),
+                program_ids: vec![],
+                map_ids: vec![MapId(2)],
+            }],
+            vec![],
         )
     }
 
@@ -1994,6 +2291,7 @@ mod tests {
 
         assert!(help_text.contains("t / D: open BTF type viewer"));
         assert!(help_text.contains("c: open BTF C view"));
+        assert!(help_text.contains("d: toggle raw/decoded map view inside the map overlay"));
         assert!(help_text.contains("r: refresh the snapshot or rerender the active overlay"));
     }
 
@@ -2011,6 +2309,50 @@ mod tests {
         app.open_map_viewer();
 
         assert!(app.map_viewer_open());
+    }
+
+    #[test]
+    fn map_viewer_toggles_to_decoded_entries_when_btf_is_available() {
+        let mut app = App::with_map_entries_loader(
+            sample_snapshot_with_map_btf(),
+            Collection::Maps,
+            String::new(),
+            None,
+            fake_map_entries_loader,
+            fake_runtime_stats_enabler,
+        );
+
+        app.open_map_viewer();
+        app.toggle_map_viewer_mode();
+
+        let viewer = app.map_viewer.as_ref().unwrap();
+        assert_eq!(viewer.mode, super::MapViewerMode::Decoded);
+        let detail = super::current_map_entry_lines(&viewer.entries[0], viewer.mode).join("\n");
+        assert!(detail.contains("struct counters {"));
+        assert!(detail.contains("packets:"));
+        assert!(detail.contains("__u32 = 42"));
+    }
+
+    #[test]
+    fn map_viewer_keeps_raw_mode_when_btf_is_unavailable() {
+        let mut app = App::with_map_entries_loader(
+            sample_snapshot(),
+            Collection::Maps,
+            String::new(),
+            None,
+            fake_map_entries_loader,
+            fake_runtime_stats_enabler,
+        );
+
+        app.open_map_viewer();
+        app.toggle_map_viewer_mode();
+
+        let viewer = app.map_viewer.as_ref().unwrap();
+        assert_eq!(viewer.mode, super::MapViewerMode::Raw);
+        assert_eq!(
+            viewer.decoded_status.as_deref(),
+            Some("BTF decoding unavailable for this map: no BTF object is attached")
+        );
     }
 
     #[test]

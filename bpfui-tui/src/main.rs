@@ -171,6 +171,10 @@ fn handle_key(app: &mut App, code: KeyCode, modifiers: KeyModifiers) -> bool {
                 app.toggle_help();
                 false
             }
+            KeyCode::Char('d') => {
+                app.toggle_map_viewer_mode();
+                false
+            }
             KeyCode::Char('r') => {
                 app.open_map_viewer();
                 false
