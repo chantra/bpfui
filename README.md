@@ -24,6 +24,7 @@ The TUI currently supports:
 - periodic refresh of the snapshot
 - session-level runtime stats sampling for programs
 - BTF ownership labeling, summary details, a raw type viewer, and a C declaration viewer
+- a raw/decoded map entry viewer for BTF-annotated maps
 
 Map key/value browsing and stats are read-only. The current UI focuses on inventory, metadata, relationship traversal, and live runtime inspection.
 
@@ -35,6 +36,7 @@ Map key/value browsing and stats are read-only. The current UI focuses on invent
 - `Enter`: open the focused selection
 - `b`: navigate back to the previous entity
 - `v`: open the selected map's entry viewer
+- `d`: toggle the map entry viewer between raw bytes and decoded BTF output
 - `t` / `D`: open the selected BTF object's type viewer
 - `c`: open the selected BTF object's C declaration viewer
 - `s`: toggle runtime stats sampling
@@ -44,6 +46,24 @@ Map key/value browsing and stats are read-only. The current UI focuses on invent
 - `k` / `Up`: move up
 - `r`: refresh immediately
 - `?`: show the help overlay
+
+## Map browsing
+
+The map overlay now has two modes:
+
+- raw view shows the original key/value bytes with numeric and ASCII hints
+- decoded view uses map BTF key/value type IDs to turn entries into typed trees when the map has usable BTF metadata
+
+Press `v` on a selected map to open the overlay, then press `d` to switch between modes.
+
+The first decoded milestone supports:
+
+- scalar integers, typedefs, enums, pointers, arrays, structs, and unions
+- per-CPU values grouped by CPU
+- `lpm_trie` keys with the `prefixlen` header broken out explicitly
+- friendly `program_id` / `map_id` display for `prog_array` and map-in-map values
+
+If a map has no usable BTF metadata, the overlay stays in raw mode and shows a clear decoded-view status instead of failing.
 
 ## Runtime stats
 

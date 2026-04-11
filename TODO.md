@@ -63,8 +63,8 @@
 
 ## Map Decoding
 
-- [ ] Extend maps with BTF key/value metadata
-- [ ] Add decoded map entry tree types and BTF-aware decoding
-- [ ] Handle high-value special map families like `lpm_trie` and `prog_array`
-- [ ] Add a raw/decoded toggle in the map viewer
-- [ ] Document decoded map browsing behavior
+- [x] Extend maps with BTF key/value metadata
+- [x] Add decoded map entry tree types and BTF-aware decoding
+- [x] Handle high-value special map families like `lpm_trie` and `prog_array`
+- [x] Add a raw/decoded toggle in the map viewer
+- [x] Document decoded map browsing behavior
