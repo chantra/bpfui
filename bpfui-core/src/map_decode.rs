@@ -146,6 +146,7 @@ pub fn decode_map_entries(
         .ok_or_else(|| Error::Query("map BTF key type information is unavailable".into()))?;
     let value_type_id = map
         .btf_value_type_id
+        .or_else(|| infer_btf_value_type_id(parsed_types, map))
         .ok_or_else(|| Error::Query("map BTF value type information is unavailable".into()))?;
 
     let entries = raw_entries
@@ -160,6 +161,34 @@ pub fn decode_map_entries(
         raw_entries,
         entries,
     })
+}
+
+fn infer_btf_value_type_id(types: &[BtfType], map: &Map) -> Option<u32> {
+    let datasecs = types
+        .iter()
+        .filter(|item| item.kind == BtfKind::Datasec)
+        .collect::<Vec<_>>();
+
+    if datasecs.len() == 1 {
+        return Some(datasecs[0].id);
+    }
+
+    let map_name = map.name.as_str();
+    datasecs
+        .iter()
+        .find(|item| {
+            item.name.as_deref() == Some(map_name)
+                || item.name.as_deref().is_some_and(|name| {
+                    name.trim_start_matches('.') == map_name.trim_start_matches('.')
+                })
+        })
+        .map(|item| item.id)
+        .or_else(|| {
+            datasecs
+                .iter()
+                .find(|item| matches!(item.name.as_deref(), Some(".rodata" | ".data" | ".bss")))
+                .map(|item| item.id)
+        })
 }
 
 fn decode_entry(
@@ -1329,6 +1358,59 @@ mod tests {
                         }),
                     },
                 ],
+            })
+        );
+    }
+
+    #[test]
+    fn infers_single_attached_datasec_when_value_type_id_is_missing() {
+        let btf = btf_with_types(vec![
+            int_type(1, "__u32", 4, false),
+            BtfType {
+                id: 2,
+                kind: BtfKind::Var,
+                name: Some("config_enabled".into()),
+                data: BtfTypeData::Var(BtfVar {
+                    type_id: 1,
+                    linkage: 0,
+                }),
+            },
+            BtfType {
+                id: 3,
+                kind: BtfKind::Datasec,
+                name: Some(".rodata".into()),
+                data: BtfTypeData::Datasec(BtfDatasec {
+                    size: 4,
+                    vars: vec![BtfDatasecVar {
+                        type_id: 2,
+                        offset: 0,
+                        size: 4,
+                    }],
+                }),
+            },
+        ]);
+        let map = map_with_btf("array", Some(1), None);
+        let raw_entries = raw_entries(
+            "array",
+            vec![MapEntry {
+                key: vec![0, 0, 0, 0],
+                value: MapEntryValue::Bytes(vec![1, 0, 0, 0]),
+            }],
+        );
+
+        let decoded = decode_map_entries(&map, &btf, raw_entries).unwrap();
+
+        assert_eq!(
+            decoded.entries[0].value,
+            DecodedValue::Datasec(DecodedDatasec {
+                name: ".rodata".into(),
+                fields: vec![DecodedField {
+                    name: Some("config_enabled".into()),
+                    value: DecodedValue::Scalar(DecodedScalar {
+                        ty: "config_enabled".into(),
+                        value: "1".into(),
+                    }),
+                }],
             })
         );
     }
