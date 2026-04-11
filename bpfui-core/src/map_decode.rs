@@ -141,9 +141,6 @@ pub fn decode_map_entries(
     let types_by_id: BTreeMap<u32, &BtfType> =
         parsed_types.iter().map(|item| (item.id, item)).collect();
 
-    let key_type_id = map
-        .btf_key_type_id
-        .ok_or_else(|| Error::Query("map BTF key type information is unavailable".into()))?;
     let value_type_id = map
         .btf_value_type_id
         .or_else(|| infer_btf_value_type_id(parsed_types, map))
@@ -152,7 +149,7 @@ pub fn decode_map_entries(
     let entries = raw_entries
         .entries
         .iter()
-        .map(|entry| decode_entry(map, &types_by_id, key_type_id, value_type_id, entry))
+        .map(|entry| decode_entry(map, &types_by_id, map.btf_key_type_id, value_type_id, entry))
         .collect::<Result<Vec<_>>>()?;
 
     Ok(DecodedMapEntries {
@@ -194,7 +191,7 @@ fn infer_btf_value_type_id(types: &[BtfType], map: &Map) -> Option<u32> {
 fn decode_entry(
     map: &Map,
     types_by_id: &BTreeMap<u32, &BtfType>,
-    key_type_id: u32,
+    key_type_id: Option<u32>,
     value_type_id: u32,
     entry: &MapEntry,
 ) -> Result<DecodedMapEntry> {
@@ -215,9 +212,13 @@ fn decode_entry(
 fn decode_map_key(
     map: &Map,
     types_by_id: &BTreeMap<u32, &BtfType>,
-    key_type_id: u32,
+    key_type_id: Option<u32>,
     bytes: &[u8],
 ) -> Result<DecodedValue> {
+    let Some(key_type_id) = key_type_id else {
+        return Ok(fallback_bytes(None, bytes));
+    };
+
     if is_lpm_trie_map(map) && bytes.len() >= 4 {
         let prefix = u32::from_le_bytes(bytes[0..4].try_into().expect("slice length checked"));
         let data = decode_type(types_by_id, key_type_id, &bytes[4..], None);
@@ -1400,6 +1401,66 @@ mod tests {
 
         let decoded = decode_map_entries(&map, &btf, raw_entries).unwrap();
 
+        assert_eq!(
+            decoded.entries[0].value,
+            DecodedValue::Datasec(DecodedDatasec {
+                name: ".rodata".into(),
+                fields: vec![DecodedField {
+                    name: Some("config_enabled".into()),
+                    value: DecodedValue::Scalar(DecodedScalar {
+                        ty: "config_enabled".into(),
+                        value: "1".into(),
+                    }),
+                }],
+            })
+        );
+    }
+
+    #[test]
+    fn decodes_value_when_key_type_id_is_missing() {
+        let btf = btf_with_types(vec![
+            int_type(1, "__u32", 4, false),
+            BtfType {
+                id: 2,
+                kind: BtfKind::Var,
+                name: Some("config_enabled".into()),
+                data: BtfTypeData::Var(BtfVar {
+                    type_id: 1,
+                    linkage: 0,
+                }),
+            },
+            BtfType {
+                id: 3,
+                kind: BtfKind::Datasec,
+                name: Some(".rodata".into()),
+                data: BtfTypeData::Datasec(BtfDatasec {
+                    size: 4,
+                    vars: vec![BtfDatasecVar {
+                        type_id: 2,
+                        offset: 0,
+                        size: 4,
+                    }],
+                }),
+            },
+        ]);
+        let map = map_with_btf("array", None, None);
+        let raw_entries = raw_entries(
+            "array",
+            vec![MapEntry {
+                key: vec![0, 0, 0, 0],
+                value: MapEntryValue::Bytes(vec![1, 0, 0, 0]),
+            }],
+        );
+
+        let decoded = decode_map_entries(&map, &btf, raw_entries).unwrap();
+
+        assert_eq!(
+            decoded.entries[0].key,
+            DecodedValue::Bytes(DecodedBytes {
+                ty: None,
+                bytes: vec![0, 0, 0, 0],
+            })
+        );
         assert_eq!(
             decoded.entries[0].value,
             DecodedValue::Datasec(DecodedDatasec {
