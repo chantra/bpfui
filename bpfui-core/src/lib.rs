@@ -22,8 +22,8 @@ pub use btf::{
 };
 pub use error::{Error, Result};
 pub use map_decode::{
-    DecodedArray, DecodedBytes, DecodedComposite, DecodedEnum, DecodedField, DecodedMapEntries,
-    DecodedMapEntry, DecodedPointer, DecodedScalar, DecodedValue,
+    decode_map_entries, DecodedArray, DecodedBytes, DecodedComposite, DecodedEnum, DecodedField,
+    DecodedMapEntries, DecodedMapEntry, DecodedPointer, DecodedScalar, DecodedValue,
 };
 pub use map_entries::{MapEntries, MapEntry, MapEntryValue};
 pub use model::{
