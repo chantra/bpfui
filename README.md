@@ -59,11 +59,20 @@ Press `v` on a selected map to open the overlay, then press `d` to switch betwee
 The first decoded milestone supports:
 
 - scalar integers, typedefs, enums, pointers, arrays, structs, and unions
+- global-data sections such as `.rodata`, `.data`, and `.bss` with named variables
 - per-CPU values grouped by CPU
 - `lpm_trie` keys with the `prefixlen` header broken out explicitly
 - friendly `program_id` / `map_id` display for `prog_array` and map-in-map values
 
 If a map has no usable BTF metadata, the overlay stays in raw mode and shows a clear decoded-view status instead of failing.
+
+For datasec-backed maps, decoded view now renders section-oriented output closer to `bpftool map dump`:
+
+- section names such as `.rodata`
+- ordered named variables decoded from BTF `VAR` records
+- expanded arrays for config-style globals such as port lists or subnet fields
+
+The list pane also summarizes datasec-backed entries using the section name plus the first few decoded variables so single-entry config maps are easier to recognize at a glance.
 
 ## Runtime stats
 

@@ -71,7 +71,7 @@
 
 ## Datasec Map Decoding
 
-- [ ] Add decoded `DATASEC` section nodes for `.rodata`, `.data`, and `.bss`
-- [ ] Add decoded `VAR` handling with named variable rendering
-- [ ] Render datasec-backed map values clearly in the TUI
-- [ ] Document datasec/global-data map decoding behavior
+- [x] Add decoded `DATASEC` section nodes for `.rodata`, `.data`, and `.bss`
+- [x] Add decoded `VAR` handling with named variable rendering
+- [x] Render datasec-backed map values clearly in the TUI
+- [x] Document datasec/global-data map decoding behavior
