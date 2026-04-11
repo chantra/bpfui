@@ -23,7 +23,7 @@ The TUI currently supports:
 - inline filtering of the active collection
 - periodic refresh of the snapshot
 - session-level runtime stats sampling for programs
-- BTF ownership labeling, summary details, and a read-only type viewer
+- BTF ownership labeling, summary details, a raw type viewer, and a C declaration viewer
 
 Map key/value browsing and stats are read-only. The current UI focuses on inventory, metadata, relationship traversal, and live runtime inspection.
 
@@ -36,6 +36,7 @@ Map key/value browsing and stats are read-only. The current UI focuses on invent
 - `b`: navigate back to the previous entity
 - `v`: open the selected map's entry viewer
 - `t` / `D`: open the selected BTF object's type viewer
+- `c`: open the selected BTF object's C declaration viewer
 - `s`: toggle runtime stats sampling
 - `/`: edit the active filter
 - `Esc`: leave filter mode
@@ -75,7 +76,12 @@ The BTF detail pane shows:
 - a kind breakdown for important BTF kinds
 - short previews of named functions, structs/unions, variables, and datasecs
 
-For deeper inspection, press `t` or `D` on a selected BTF item to open a read-only type viewer overlay backed by the native parser. This viewer renders compact one-line summaries for parsed BTF types without shelling out to `bpftool`.
+For deeper inspection, there are now two BTF overlays backed by the native parser instead of shelling out to `bpftool`:
+
+- press `t` or `D` to open the raw type viewer with compact one-line summaries for each parsed BTF type
+- press `c` to open the C declaration viewer, which walks the dependency closure of the most useful named root and renders typedefs, structs/unions, vars, datasecs, and synthesized function declarations
+
+The C declaration viewer prefers named functions first, then datasecs, vars, structs/unions, and typedefs. This keeps `vmlinux` and other large BTF objects readable by choosing a focused declaration root instead of attempting to dump the entire graph at once.
 
 ## Linux collector
 

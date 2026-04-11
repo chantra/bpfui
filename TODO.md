@@ -59,4 +59,4 @@
 - [x] Extend native BTF parsing to structured typed records
 - [x] Add dependency-aware C declaration rendering
 - [x] Add a read-only BTF C-view overlay
-- [ ] Document BTF C-view controls and behavior
+- [x] Document BTF C-view controls and behavior
