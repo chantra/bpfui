@@ -64,9 +64,11 @@ struct MapViewer {
     title: String,
     map_type: String,
     mode: MapViewerMode,
+    focus: MapViewerFocus,
     entries: Vec<MapViewerEntry>,
     decoded_status: Option<String>,
     selected: usize,
+    detail_scroll: usize,
     truncated: bool,
 }
 
@@ -74,6 +76,12 @@ struct MapViewer {
 enum MapViewerMode {
     Raw,
     Decoded,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum MapViewerFocus {
+    Entries,
+    Detail,
 }
 
 #[derive(Clone, Debug)]
@@ -361,9 +369,11 @@ impl App {
                     title: map.name.clone(),
                     map_type: map.kind.0.clone(),
                     mode: MapViewerMode::Raw,
+                    focus: MapViewerFocus::Entries,
                     entries: build_map_viewer_entries(&entries, decoded.as_ref().ok()),
                     decoded_status: decoded.err(),
                     selected: 0,
+                    detail_scroll: 0,
                     truncated: entries.truncated,
                 });
             }
@@ -395,6 +405,18 @@ impl App {
             }
             MapViewerMode::Decoded => MapViewerMode::Raw,
             MapViewerMode::Raw => MapViewerMode::Raw,
+        };
+        viewer.detail_scroll = 0;
+    }
+
+    /// Cycles focus between the map viewer entry list and detail pane.
+    pub fn cycle_map_viewer_focus(&mut self) {
+        let Some(viewer) = &mut self.map_viewer else {
+            return;
+        };
+        viewer.focus = match viewer.focus {
+            MapViewerFocus::Entries => MapViewerFocus::Detail,
+            MapViewerFocus::Detail => MapViewerFocus::Entries,
         };
     }
 
@@ -477,14 +499,34 @@ impl App {
     /// Moves the map viewer selection down.
     pub fn next_map_entry(&mut self) {
         if let Some(viewer) = &mut self.map_viewer {
-            viewer.selected = wrap_next(viewer.selected, viewer.entries.len());
+            match viewer.focus {
+                MapViewerFocus::Entries => {
+                    viewer.selected = wrap_next(viewer.selected, viewer.entries.len());
+                    viewer.detail_scroll = 0;
+                }
+                MapViewerFocus::Detail => {
+                    let detail_len = current_map_detail_len(viewer);
+                    viewer.detail_scroll = viewer
+                        .detail_scroll
+                        .saturating_add(1)
+                        .min(detail_len.saturating_sub(1));
+                }
+            }
         }
     }
 
     /// Moves the map viewer selection up.
     pub fn previous_map_entry(&mut self) {
         if let Some(viewer) = &mut self.map_viewer {
-            viewer.selected = wrap_previous(viewer.selected, viewer.entries.len());
+            match viewer.focus {
+                MapViewerFocus::Entries => {
+                    viewer.selected = wrap_previous(viewer.selected, viewer.entries.len());
+                    viewer.detail_scroll = 0;
+                }
+                MapViewerFocus::Detail => {
+                    viewer.detail_scroll = viewer.detail_scroll.saturating_sub(1);
+                }
+            }
         }
     }
 
@@ -814,16 +856,7 @@ impl App {
         frame.render_widget(Clear, area);
         frame.render_stateful_widget(
             List::new(items)
-                .block(
-                    Block::default()
-                        .borders(Borders::ALL)
-                        .title(title)
-                        .title_style(
-                            Style::default()
-                                .fg(Color::Yellow)
-                                .add_modifier(Modifier::BOLD),
-                        ),
-                )
+                .block(focus_block(&title, viewer.focus == MapViewerFocus::Entries))
                 .highlight_style(
                     Style::default()
                         .fg(Color::Black)
@@ -837,16 +870,11 @@ impl App {
             Paragraph::new(Text::from(
                 detail_lines.into_iter().map(Line::from).collect::<Vec<_>>(),
             ))
-            .block(
-                Block::default()
-                    .borders(Borders::ALL)
-                    .title("Entry Detail")
-                    .title_style(
-                        Style::default()
-                            .fg(Color::Yellow)
-                            .add_modifier(Modifier::BOLD),
-                    ),
-            )
+            .block(focus_block(
+                "Entry Detail",
+                viewer.focus == MapViewerFocus::Detail,
+            ))
+            .scroll((viewer.detail_scroll as u16, 0))
             .wrap(Wrap { trim: false }),
             panes[1],
         );
@@ -1199,6 +1227,15 @@ fn current_map_entry_lines(entry: &MapViewerEntry, mode: MapViewerMode) -> Vec<S
     }
 }
 
+fn current_map_detail_len(viewer: &MapViewer) -> usize {
+    viewer
+        .entries
+        .get(viewer.selected)
+        .map(|entry| current_map_entry_lines(entry, viewer.mode).len())
+        .or_else(|| viewer.decoded_status.as_ref().map(|_| 1))
+        .unwrap_or(1)
+}
+
 fn format_raw_map_entry(entry: &MapEntry) -> Vec<String> {
     let mut lines = vec![format!("entry: {}", format_map_entry(entry))];
     lines.push(format!("key: {}", format_bytes(&entry.key)));
@@ -1468,6 +1505,7 @@ fn help_lines() -> Vec<Line<'static>> {
         Line::from("  b: back to previous entity"),
         Line::from("  v: open map entry viewer for selected map"),
         Line::from("  d: toggle raw/decoded map view inside the map overlay"),
+        Line::from("  Tab: switch focus inside the map overlay"),
         Line::from("  t / D: open BTF type viewer for selected BTF"),
         Line::from("  c: open BTF C view for selected BTF"),
         Line::from("  r: refresh the snapshot or rerender the active overlay"),
@@ -2576,6 +2614,74 @@ mod tests {
             super::current_map_entry_label(&viewer.entries[0], viewer.mode),
             ".rodata config_enabled=1 config_ports=[443, 22]"
         );
+    }
+
+    #[test]
+    fn map_viewer_tab_switches_focus_to_detail_pane() {
+        let mut app = App::with_map_entries_loader(
+            sample_snapshot_with_datasec_map_btf(),
+            Collection::Maps,
+            String::new(),
+            None,
+            fake_datasec_map_entries_loader,
+            fake_runtime_stats_enabler,
+        );
+
+        app.open_map_viewer();
+
+        assert_eq!(
+            app.map_viewer.as_ref().unwrap().focus,
+            super::MapViewerFocus::Entries
+        );
+        app.cycle_map_viewer_focus();
+        assert_eq!(
+            app.map_viewer.as_ref().unwrap().focus,
+            super::MapViewerFocus::Detail
+        );
+    }
+
+    #[test]
+    fn map_viewer_detail_scroll_moves_when_detail_is_focused() {
+        let mut app = App::with_map_entries_loader(
+            sample_snapshot_with_datasec_map_btf(),
+            Collection::Maps,
+            String::new(),
+            None,
+            fake_datasec_map_entries_loader,
+            fake_runtime_stats_enabler,
+        );
+
+        app.open_map_viewer();
+        app.toggle_map_viewer_mode();
+        app.cycle_map_viewer_focus();
+
+        assert_eq!(app.map_viewer.as_ref().unwrap().detail_scroll, 0);
+        app.next_map_entry();
+        assert_eq!(app.map_viewer.as_ref().unwrap().detail_scroll, 1);
+        app.previous_map_entry();
+        assert_eq!(app.map_viewer.as_ref().unwrap().detail_scroll, 0);
+    }
+
+    #[test]
+    fn map_viewer_selection_resets_detail_scroll() {
+        let mut app = App::with_map_entries_loader(
+            sample_snapshot_with_datasec_map_btf(),
+            Collection::Maps,
+            String::new(),
+            None,
+            fake_datasec_map_entries_loader,
+            fake_runtime_stats_enabler,
+        );
+
+        app.open_map_viewer();
+        app.toggle_map_viewer_mode();
+        app.cycle_map_viewer_focus();
+        app.next_map_entry();
+        app.cycle_map_viewer_focus();
+
+        assert_eq!(app.map_viewer.as_ref().unwrap().detail_scroll, 1);
+        app.next_map_entry();
+        assert_eq!(app.map_viewer.as_ref().unwrap().detail_scroll, 0);
     }
 
     #[test]

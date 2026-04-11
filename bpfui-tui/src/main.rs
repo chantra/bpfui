@@ -171,6 +171,10 @@ fn handle_key(app: &mut App, code: KeyCode, modifiers: KeyModifiers) -> bool {
                 app.toggle_help();
                 false
             }
+            KeyCode::Tab | KeyCode::BackTab | KeyCode::Left | KeyCode::Right => {
+                app.cycle_map_viewer_focus();
+                false
+            }
             KeyCode::Char('d') => {
                 app.toggle_map_viewer_mode();
                 false
