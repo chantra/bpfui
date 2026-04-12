@@ -3,7 +3,7 @@
 //! Terminal entrypoint for `bpfui`.
 
 #[cfg(not(target_os = "linux"))]
-compile_error!("bpfui-tui only supports Linux hosts and targets");
+compile_error!("bpfui only supports Linux hosts and targets");
 
 mod app;
 

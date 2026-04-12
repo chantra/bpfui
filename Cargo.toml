@@ -1,5 +1,5 @@
 [workspace]
-members = ["bpfui-core", "bpfui-tui"]
+members = ["bpfui-core", "bpfui"]
 resolver = "2"
 
 [workspace.package]
@@ -17,4 +17,3 @@ ratatui = "0.30"
 thiserror = "2.0"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
-

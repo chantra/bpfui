@@ -131,17 +131,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "bpfui-core"
-version = "0.0.1"
-dependencies = [
- "libbpf-rs",
- "libbpf-sys",
- "libc",
- "thiserror 2.0.18",
-]
-
-[[package]]
-name = "bpfui-tui"
+name = "bpfui"
 version = "0.0.1"
 dependencies = [
  "bpfui-core",
@@ -151,6 +141,16 @@ dependencies = [
  "ratatui",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "bpfui-core"
+version = "0.0.1"
+dependencies = [
+ "libbpf-rs",
+ "libbpf-sys",
+ "libc",
+ "thiserror 2.0.18",
 ]
 
 [[package]]

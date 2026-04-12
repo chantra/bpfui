@@ -32,7 +32,7 @@ run: image
 		--cap-add SYS_ADMIN \
 		--cap-add BPF \
 		--cap-add PERFMON \
-		$(IMAGE) cargo run -p bpfui-tui -- --refresh-secs 5
+		$(IMAGE) cargo run -p bpfui -- --refresh-secs 5
 
 fmt: image
 	$(DOCKER_RUN_COMMON) \
