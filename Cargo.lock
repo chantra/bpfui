@@ -132,7 +132,7 @@ dependencies = [
 
 [[package]]
 name = "bpfui-core"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "libbpf-rs",
  "libbpf-sys",
@@ -142,7 +142,7 @@ dependencies = [
 
 [[package]]
 name = "bpfui-tui"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "bpfui-core",
  "clap",
