@@ -30,9 +30,9 @@ jobs:
         with:
           command: build
           target: ${{ matrix.target }}
-          args: --release -p bpfui-tui --locked
+          args: --release -p bpfui --locked
       - name: Package artifact
-        run: tar -C "target/${{ matrix.target }}/release" -czf "${{ matrix.artifact_name }}" bpfui-tui
+        run: tar -C "target/${{ matrix.target }}/release" -czf "${{ matrix.artifact_name }}" bpfui
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
@@ -73,5 +73,5 @@ jobs:
         run: cargo publish -p bpfui-core --locked
       - name: Wait for index update
         run: sleep 30
-      - name: Publish bpfui-tui
-        run: cargo publish -p bpfui-tui --locked
+      - name: Publish bpfui
+        run: cargo publish -p bpfui --locked
