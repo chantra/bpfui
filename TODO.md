@@ -2,7 +2,7 @@
 
 ## Workspace And Tooling
 
-- [x] Create a Cargo workspace with `bpfui-core` and `bpfui-tui`
+- [x] Create a Cargo workspace with `bpfui-core` and `bpfui`
 - [x] Add Linux container and devcontainer workflow for macOS development
 - [x] Add a `Makefile` for common containerized commands
 
