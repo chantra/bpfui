@@ -19,9 +19,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - target: x86_64-unknown-linux-musl
+          - target: x86_64-unknown-linux-gnu
             artifact_name: bpfui-linux-amd64.tar.gz
-          - target: aarch64-unknown-linux-musl
+          - target: aarch64-unknown-linux-gnu
             artifact_name: bpfui-linux-arm64.tar.gz
     steps:
       - uses: actions/checkout@v6
@@ -31,6 +31,8 @@ jobs:
           command: build
           target: ${{ matrix.target }}
           args: --release -p bpfui-tui --locked
+          force-use-cross: true
+          cross-version: f86fd03bb70b4c6802847c18087e21391498b0b4
       - name: Package artifact
         run: tar -C "target/${{ matrix.target }}/release" -czf "${{ matrix.artifact_name }}" bpfui-tui
       - name: Upload artifact
