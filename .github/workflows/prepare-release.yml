@@ -29,6 +29,8 @@ jobs:
           components: rustfmt
       - name: Format workspace
         run: cargo fmt --all
+      - name: Rebuild workspace
+        run: cargo build --workspace
       - name: Create or update release PR
         uses: peter-evans/create-pull-request@v8
         with:
@@ -38,7 +40,9 @@ jobs:
           body: |
             ## Summary
             - bumps `workspace.package.version` in `Cargo.toml` to `${{ inputs.version }}`
+            - rebuilds the full workspace so `Cargo.lock` is refreshed alongside the version bump
             - prepares the repository for a new `v${{ inputs.version }}` tag
 
             ## Validation
             - cargo fmt --all
+            - cargo build --workspace
