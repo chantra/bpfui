@@ -7,7 +7,7 @@ The project is structured as a reusable inventory crate plus a ratatui applicati
 ## Workspace
 
 - `bpfui-core`: documented domain model, snapshot API, and Linux collector
-- `bpfui-tui`: ratatui/crossterm application shell and navigation state
+- `bpfui`: ratatui/crossterm application shell and navigation state
 
 All public Rust modules are built with `#![deny(missing_docs)]`.
 

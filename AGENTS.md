@@ -7,7 +7,7 @@ This file describes repository-specific best practices for coding agents working
 `bpfui` is a Rust workspace for exploring BPF objects in a terminal UI.
 
 - `bpfui-core`: domain model, snapshot API, and Linux-specific inventory collection via `libbpf-rs`
-- `bpfui-tui`: ratatui/crossterm application layer
+- `bpfui`: ratatui/crossterm application layer
 
 The codebase is intentionally split so that low-level BPF collection logic stays isolated from UI state and rendering.
 
@@ -201,7 +201,7 @@ Testing guidance:
 When adding features:
 
 - extend `bpfui-core` first if the feature changes the domain model or inventory graph
-- keep `bpfui-tui` dependent on stable typed snapshots and IDs, not raw `libbpf-rs` objects
+- keep `bpfui` dependent on stable typed snapshots and IDs, not raw `libbpf-rs` objects
 - model relationships explicitly so navigation stays simple in the UI
 - preserve deterministic ordering of collections and entities for both UX and tests
 
