@@ -4,6 +4,13 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
+repository.workspace = true
+description = "Core library for exploring BPF objects, used by bpfui."
+documentation = "https://docs.rs/bpfui-core"
+keywords = ["bpf", "ebpf", "libbpf"]
+readme = "README.md"
+
+
 
 [dependencies]
 libbpf-sys = "1.7.0"

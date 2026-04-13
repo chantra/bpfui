@@ -4,9 +4,14 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
+repository.workspace = true
+description = "Terminal UI for exploring BPF objects."
+documentation = "https://docs.rs/bpfui"
+keywords = ["bpf", "ebpf", "libbpf", "ui", "terminal"]
+readme = "README.md"
 
 [dependencies]
-bpfui-core = { path = "../bpfui-core" }
+bpfui-core = { path = "../bpfui-core", version = "0.0.1" }
 clap.workspace = true
 crossterm.workspace = true
 ratatui.workspace = true

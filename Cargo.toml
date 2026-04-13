@@ -8,6 +8,10 @@ license = "MIT"
 version = "0.0.1"
 authors = ["chantra"]
 repository = "https://github.com/chantra/bpfui"
+homepage = "https://chantra.github.io/bpfui/"
+documentation = "https://docs.rs/bpfui"
+description = "Terminal UI and core library for exploring BPF objects"
+
 
 [workspace.dependencies]
 anyhow = "1.0"

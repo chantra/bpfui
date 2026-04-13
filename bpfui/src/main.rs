@@ -1,6 +1,5 @@
+#![doc = include_str!("../README.md")]
 #![deny(missing_docs)]
-
-//! Terminal entrypoint for `bpfui`.
 
 #[cfg(not(target_os = "linux"))]
 compile_error!("bpfui only supports Linux hosts and targets");

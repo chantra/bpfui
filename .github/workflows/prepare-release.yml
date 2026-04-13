@@ -23,6 +23,12 @@ jobs:
       - uses: actions/checkout@v6
       - name: Update workspace version
         run: sed -i -E 's/^version = ".*"$/version = "${{ inputs.version }}"/' Cargo.toml
+      - name: Update bpfui bpfui-core version
+        run: sed -i -E 's#^bpfui-core = \{ path = ".*", version = ".*" \}$#bpfui-core = \{ path = "../bpfui-core", version = "${{ inputs.version }}" \}#' bpfui/Cargo.toml
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libbpf-dev libelf-dev
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
